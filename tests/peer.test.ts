@@ -1,6 +1,9 @@
 import { Room } from '../src/ui.js'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { PeerDelivery } from '../src/delivery.js'
+import type { Task } from '../src/tasks.js'
+import { PeerCancelled as CancelledDelivery } from '../src/agent.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Claude } from '../src/claude.js'
@@ -88,6 +91,30 @@ class FakeCodex extends Codex {
   }
   write(msg: object) {}
 }
+test('queued peer replies reflect later review rounds and redundant reviews are cancelled', async () => {
+  const task: Task = { id: 'abc12345', status: 'review', owner: 'claude', rounds: 0, note: '', description: 'test' }
+  const delivery = new PeerDelivery(() => [{ ...task }])
+  const message = { id: '1', from: 'claude', to: 'codex', time: '', type: 'review', taskId: task.id, text: 'review' } as const
+  const first = delivery.prepare(message)
+  const next = delivery.prepare({ ...message, id: '2' })
+  assert.throws(first.refresh, CancelledDelivery)
+  first.release()
+  assert.equal(JSON.parse(next.refresh()).taskStatus, 'review')
+  const reply = delivery.prepare({ ...message, type: 'reply', replyTo: 'prior' })
+  const home = mkdtempSync(tmpdir() + '/tussle-delay-')
+  const bot = new FakeCodex({ ...launch, env: { CODEX_HOME: home } }, home, fixture().events)
+  await bot.start()
+  await bot.send('later user round')
+  const queued = bot.sendPeer('old', 'claude', reply.refresh)
+  task.rounds++
+  task.status = 'approved'
+  assert.throws(next.refresh, CancelledDelivery)
+  await bot.receive(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'user' } } }))
+  await queued
+  const text = bot.requests.at(-1)!.p.input[0].text
+  assert.match(text, /"taskStatus":"approved"/)
+  assert.match(text, /"stale":true/)
+})
 test('Codex queues peer input until idle and routes external MCP approvals through the same queue', async () => {
   const { events, approvals } = fixture()
   const home = mkdtempSync(tmpdir() + '/tussle-codex-gate-')

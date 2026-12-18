@@ -8,6 +8,7 @@ import { startMessaging, tool, type PeerMessage } from './messaging.js'
 import { Tasks, type Task } from './tasks.js'
 import type { Room } from './ui.js'
 import type { DatabaseSync } from 'node:sqlite'
+import { PeerDelivery } from './delivery.js'
 
 function summary(m: PeerMessage) {
   return [m.type + ' · ' + m.text, m.commit, m.paths?.join(', '), m.taskId].filter(Boolean).join(' · ')
@@ -75,6 +76,7 @@ export async function collaborate(
     )
   }
   const tasks = new Tasks(db, session.id, decide)
+  const delivery = new PeerDelivery(() => tasks.list())
   room.taskHistory = (id) => tasks.history(id)
   function refresh() {
     room.tasks = tasks.list()
@@ -149,7 +151,8 @@ export async function collaborate(
         room.add('Error', m.to + ' is offline. Message not delivered.')
         return
       }
-      void bots[m.to].sendPeer(JSON.stringify(m), m.from).catch((e) => {
+      const pending = delivery.prepare(m)
+      void bots[m.to].sendPeer(JSON.stringify(m), m.from, pending.refresh).finally(pending.release).catch((e) => {
         if (e instanceof PeerCancelled) {
           session.record(m.from, 'peer delivery cancelled', { id: m.id, to: m.to, taskId: m.taskId }, m.from)
           return
