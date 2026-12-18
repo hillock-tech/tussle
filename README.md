@@ -54,7 +54,7 @@ happens when the results change. Antigravity, check screen reader focus.
 Claim tasks and review each other’s work.
 ```
 
-Press **Ctrl+B** to watch the board. Start typing to jump back to chat. When you come back later, run `tussle -c` in the same directory to reopen the session.
+Press **Ctrl+B** to watch the board. Press **I** or **Ctrl+B** to return to chat and write a message. When you come back later, run `tussle -c` in the same directory to reopen the session.
 
 > **Before you start**  
 > Every agent edits your current files, including uncommitted changes. Coordinate who edits each file. To isolate their edits, run `tussle --worktree` in a Git repo with a commit. Each agent gets its own branch starting at HEAD. Use `/paths` to see their directories. Resuming a session preserves its original workspace.
