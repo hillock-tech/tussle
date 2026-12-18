@@ -6,7 +6,7 @@ This guide is for maintainers comparing coordination changes before rollout. Run
 mkdir -p dist && node_modules/.bin/tsx --test --test-reporter=tap tests/board-benchmark.test.ts > dist/board-benchmark.tap
 ```
 
-All nine cases run in the normal test suite. The fixture uses temporary SQLite files, authenticated loopback MCP clients and scripted agents. It calls no model, reads no session logs and uploads nothing.
+All ten cases run in the normal test suite. The fixture uses temporary SQLite files, authenticated loopback MCP clients and scripted agents. It calls no model, reads no session logs and uploads nothing.
 
 ## What to compare
 
@@ -39,11 +39,23 @@ The following local sample includes schema costs. Empty boards used about 5.6 ti
 
 ## Coordination cost per verified goal
 
-The final test runs two scripted agents through the session store, room, peer delivery and authenticated MCP server. Both arms use the same installed tool schemas and ten completed cards. Only the board read arguments and the resulting need for detail reads differ. This isolates the effect of switching clients to scoped reads on the current harness.
+The coordination test runs two scripted agents through the session store, room, peer delivery and authenticated MCP server. Both arms use the same installed tool schemas and ten completed cards. Only the board read arguments and the resulting need for detail reads differ. This isolates the effect of switching clients to scoped reads on the current harness.
 
 Each arm attempts two goals. One completes after independent review. In the other, the fake provider denies the review write. The card must remain in review with no retry or completion. Both runs trigger the room's compaction events and deliberately discard the first snapshot. The scoped client checks that a wider-board cursor fails in its personal view. After compaction, it retries the cursor in its original scope and separately tries the previous revision. Both must request a fresh snapshot. The reviewer obtains a fresh context and snapshot, checks the criteria and opens the synthetic evidence before deciding. This exercises client recovery after memory loss. Native provider compaction is simulated.
 
 The diagnostics count serialized tool definitions, tool calls, MCP content blocks and prompt bytes delivered to the fake adapters. They also report turns by cause, time to create the first card and elapsed time through the terminal outcome. The token estimate divides total bytes across **both attempts** by four and then by verified successes. One denial is intentional, so the 50% completion rate checks scenario parity. It cannot predict real provider performance. Unexpected failures fail the test. Only aggregate diagnostics persist after the temporary session directories are removed.
+
+## Lost pages and duplicate delivery
+
+A separate test repeats the two- and three-agent board matrix for both visibility modes. Each reader loses the second page of a delta. An agent then claims a card from the first page. The test retries the lost page twice before advancing the revision, applies the concurrent claim and compares each recovered view with a fresh snapshot. These injected retries stay outside the pinned byte comparison.
+
+## Existing databases and retention
+
+Before upgrading, stop all Tussle processes that share the workspace and back up the private `.tussle` directory if you need the full history. Opening the task board upgrades `.tussle/tussle.db` in place across all saved sessions. Existing cards keep their UUIDs. Cards without a revision start at zero and receive a stable number within their session. Start each client with a fresh snapshot.
+
+The first upgrade counts all events and submissions per card before retaining the latest **128 events and 32 review records per card**. SQLite applies the counts, trimming and trigger installation in a single transaction. Subsequent inserts update counts and trim older records in the same transaction as the write. Submission numbers continue increasing across pruning and restarts. Detail reads show up to 12 events and six review records. `historyTotal` counts events since creation, including those pruned.
+
+These limits apply to task history only. The migration leaves card state, decision records and shared artifacts intact. Pruned text can only be recovered from a pre-upgrade backup. Keep backups private and avoid running older binaries against a migrated workspace because they may count submissions from retained events alone.
 
 ## Rollback
 

@@ -177,3 +177,75 @@ test('detail history is bounded and reports the total', (t) => {
   assert.equal(d.historyTotal, 22)
   assert.equal(d.history.at(-1)!.note, 'step 19')
 })
+
+test('a full approval needs every part of a shared artifact opened by the reviewer', (t) => {
+  const shot = '11111111-1111-4111-8111-111111111111'
+  const { db, tasks, card } = fixture(t, (db) => {
+    db.exec('CREATE TABLE artifacts(session TEXT, id TEXT, info TEXT, content TEXT, PRIMARY KEY(session,id))')
+  })
+  const info = { id: shot, source: 'figma__export', owner: 'claude', parts: ['text', 'image', 'image'], readers: {} as Record<string, number[]> }
+  db.prepare('INSERT INTO artifacts VALUES(?,?,?,?)').run('session', shot, JSON.stringify(info), '[]')
+  const { id } = tasks.create('claude', 'Redesign the header')
+  tasks.claim('claude', id)
+  assert.throws(
+    () => tasks.update('claude', id, 'submit', 'ready', { artifact: { kind: 'artifact', ref: '22222222-2222-4222-8222-222222222222' } }),
+    /Unknown shared artifact/,
+  )
+  tasks.update('claude', id, 'submit', 'ready', { artifact: { kind: 'artifact', ref: shot } })
+  info.readers.codex = [1]
+  db.prepare('UPDATE artifacts SET info=? WHERE id=?').run(JSON.stringify(info), shot)
+  assert.throws(
+    () => tasks.update('codex', id, 'approve', 'looks good', undefined, { submission: 1 }),
+    /opened 1 of 3 parts/,
+  )
+  // Partial coverage is allowed when the reviewer says what was not checked.
+  tasks.update('codex', id, 'approve', 'text checked', undefined, {
+    submission: 1,
+    coverage: 'partial',
+    missing: 'Did not open the two screenshots',
+  })
+  assert.equal(card('claude', id).coverage, 'partial')
+})
+
+test('a reviewer who opened every part can approve in full', (t) => {
+  const shot = '33333333-3333-4333-8333-333333333333'
+  const { db, tasks, card } = fixture(t, (db) => {
+    db.exec('CREATE TABLE artifacts(session TEXT, id TEXT, info TEXT, content TEXT, PRIMARY KEY(session,id))')
+  })
+  const info = { id: shot, source: 'docs__fetch', owner: 'claude', parts: ['text', 'pdf'], readers: { codex: [1, 2] } }
+  db.prepare('INSERT INTO artifacts VALUES(?,?,?,?)').run('session', shot, JSON.stringify(info), '[]')
+  const { id } = tasks.create('claude', 'Summarize the spec')
+  tasks.claim('claude', id)
+  tasks.update('claude', id, 'submit', 'ready', { artifact: { kind: 'artifact', ref: shot } })
+  tasks.update('codex', id, 'approve', 'read both parts', undefined, { submission: 1 })
+  assert.equal(card('claude', id).status, 'approved')
+  assert.equal(card('claude', id).coverage, undefined)
+})
+
+test('shared artifacts cited only in review refs must exist and be read in full', (t) => {
+  const log = '44444444-4444-4444-8444-444444444444'
+  const { db, tasks, detail } = fixture(t, (db) => {
+    db.exec('CREATE TABLE artifacts(session TEXT, id TEXT, info TEXT, content TEXT, PRIMARY KEY(session,id))')
+  })
+  const info = { id: log, source: 'ci__logs', owner: 'claude', parts: ['text', 'text'], readers: { codex: [2] } }
+  db.prepare('INSERT INTO artifacts VALUES(?,?,?,?)').run('session', log, JSON.stringify(info), '[]')
+  const { id } = tasks.create('claude', 'Fix the flaky test')
+  tasks.claim('claude', id)
+  tasks.update('claude', id, 'submit', 'ready')
+  const missing = '55555555-5555-4555-8555-555555555555'
+  assert.throws(
+    () => tasks.update('codex', id, 'request_changes', 'Still flaky', undefined, { submission: 1, refs: [{ kind: 'artifact', ref: missing }] }),
+    /Unknown shared artifact/,
+  )
+  assert.throws(
+    () => tasks.update('codex', id, 'request_changes', 'Still flaky', undefined, { submission: 1, refs: [{ kind: 'artifact', ref: log }] }),
+    /opened 1 of 2 parts/,
+  )
+  tasks.update('codex', id, 'request_changes', 'Still flaky in part 2', undefined, {
+    submission: 1,
+    coverage: 'partial',
+    missing: 'Only read the second log part',
+    refs: [{ kind: 'artifact', ref: log, range: 'part 2' }],
+  })
+  assert.equal(detail(id).reviews.at(-1)!.coverage, 'partial')
+})

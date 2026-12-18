@@ -281,6 +281,7 @@ test('wake-ups wait for compaction, recheck state at delivery, persist across re
   // Reopen on the same DB: persisted pending review delivers once, already-delivered review does not replay.
   const second = await setup(t, undefined, db, false)
   second.expectWake('codex', persistedId)
+  await Promise.resolve()
   await second.server.stop()
 
   // Restart again at the same revision: neither already-delivered review replays.
@@ -390,4 +391,65 @@ test('three agents: distinct reviewer feedback is preserved and disabling one re
   expectWake('claude', id)
   tick()
   assert.deepEqual(sent, [])
+})
+
+test('wake-ups survive a mid-handoff crash, rejected send and failed coalesced review without loss or replay', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(`CREATE TABLE tasks(id TEXT PRIMARY KEY,session TEXT,owner TEXT,description TEXT,status TEXT);
+    CREATE TABLE decisions(id TEXT PRIMARY KEY,session TEXT,text TEXT)`)
+  t.after(() => db.close())
+
+  // 1) Process stops while send() is still in flight (status='sending'): restart recovers it once.
+  const first = await setup(t, undefined, db)
+  const crashedId = await first.claim('claude')
+  first.room.bots.codex.send = () => new Promise<void>(() => {})
+  await first.update('claude', crashedId, 'submit')
+  first.tick()
+  const row = db
+    .prepare('SELECT status FROM wakeups WHERE session=? AND task=?')
+    .get('session', crashedId) as { status: string }
+  assert.equal(row.status, 'sending')
+  await first.server.stop()
+
+  const recovered = await setup(t, undefined, db, false)
+  recovered.expectWake('codex', crashedId)
+  await Promise.resolve()
+  await recovered.server.stop()
+
+  // Once delivered, another restart must not replay it.
+  const steady = await setup(t, undefined, db, false)
+  steady.tick()
+  assert.deepEqual(steady.sent, [])
+
+  // 2) A rejected send() reverts the wake-up to pending so the next tick delivers it once.
+  const failedSendId = await steady.claim('claude')
+  let failOnce = true
+  const normalSend = steady.room.bots.codex.send
+  steady.room.bots.codex.send = async (text: string) => {
+    if (failOnce) {
+      failOnce = false
+      throw Error('transient disconnect')
+    }
+    return normalSend(text)
+  }
+  await steady.update('claude', failedSendId, 'submit')
+  steady.tick()
+  await new Promise((r) => setImmediate(r))
+  assert.deepEqual(steady.sent, [])
+  steady.expectWake('codex', failedSendId)
+
+  // 3) A coalesced review whose sendPeer fails reverts to pending and is not lost.
+  const failedPeerId = await steady.claim('claude')
+  steady.room.bots.codex.sendPeer = async () => {
+    throw Error('peer pipe closed')
+  }
+  await steady.update('claude', failedPeerId, 'submit')
+  await steady.call('claude', 'send_message', {
+    type: 'review',
+    to: 'codex',
+    taskId: failedPeerId,
+    text: 'Check crash recovery',
+  })
+  await new Promise((r) => setImmediate(r))
+  steady.expectWake('codex', failedPeerId)
 })

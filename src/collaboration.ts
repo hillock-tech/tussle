@@ -30,6 +30,7 @@ export async function collaborate(
   const work = (room.work = new Work(db, session.id, providers))
   let waiting: Task | undefined
   let timer: NodeJS.Timeout | undefined
+  let stopped = false
   db.exec(`CREATE TABLE IF NOT EXISTS wakeups(
     session TEXT NOT NULL,
     recipient TEXT NOT NULL,
@@ -40,6 +41,8 @@ export async function collaborate(
     status TEXT NOT NULL,
     PRIMARY KEY(session, recipient, task, revision, cause)
   )`)
+  // Restore any wake-up interrupted mid-handoff by a crash before send() resolved.
+  db.prepare("UPDATE wakeups SET status='pending' WHERE session=? AND status='sending'").run(session.id)
   type WakeCause = 'review' | 'changes' | 'approved' | 'unlocked'
   type WakeRow = { recipient: Agent; task: string; revision: number; cause: WakeCause; reason: string }
   // Per-agent context tracking: after resume, compaction, reset or relink, force a fresh
@@ -164,12 +167,24 @@ export async function collaborate(
       .prepare("SELECT recipient,task,revision,cause,reason FROM wakeups WHERE session=? AND status='pending' ORDER BY rowid")
       .all(session.id) as WakeRow[]
   }
-  function markDelivered(recipient: Agent, task: string, revision: number, cause: WakeCause, reason: string) {
+  function setWakeStatus(
+    recipient: Agent,
+    task: string,
+    revision: number,
+    cause: WakeCause,
+    reason: string,
+    status: 'pending' | 'sending' | 'delivered',
+  ) {
     db.prepare(
       `INSERT INTO wakeups(session,recipient,task,revision,cause,reason,status)
-       VALUES(?,?,?,?,?,?,'delivered')
-       ON CONFLICT(session,recipient,task,revision,cause) DO UPDATE SET status='delivered'`,
-    ).run(session.id, recipient, task, revision, cause, reason)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(session,recipient,task,revision,cause) DO UPDATE SET status=?`,
+    ).run(session.id, recipient, task, revision, cause, reason, status, status)
+  }
+  function clearSending(recipient: Agent, task: string, revision: number, cause: WakeCause) {
+    db.prepare(
+      "DELETE FROM wakeups WHERE session=? AND recipient=? AND task=? AND revision=? AND cause=? AND status='sending'",
+    ).run(session.id, recipient, task, revision, cause)
   }
   function stopTimer() {
     clearTimeout(timer)
@@ -276,6 +291,7 @@ export async function collaborate(
     ],
     capabilities: (query) => capabilities(room, query),
     onStop: () => {
+      stopped = true
       clearInterval(tick)
       stopTimer()
     },
@@ -333,13 +349,23 @@ export async function collaborate(
           m.to,
           task.id,
         )
-        markDelivered(m.to, task.id, rev, 'review', 'Review pending')
+        setWakeStatus(m.to, task.id, rev, 'review', 'Review pending', 'sending')
       }
       const pending = delivery.prepare(m, coalesced ? { cause: 'review', revision: rev } : undefined)
       void bots[m.to]
         .sendPeer(JSON.stringify(m), m.from, pending.refresh)
+        .then(() => {
+          if (coalesced && !stopped) setWakeStatus(m.to, task.id, rev, 'review', 'Review pending', 'delivered')
+        })
         .finally(pending.release)
         .catch((e) => {
+          if (coalesced && !stopped) {
+            if (e instanceof PeerCancelled) clearSending(m.to, task.id, rev, 'review')
+            else {
+              setWakeStatus(m.to, task.id, rev, 'review', 'Review pending', 'pending')
+              schedule()
+            }
+          }
           if (e instanceof PeerCancelled) {
             session.record(m.from, 'peer delivery cancelled', { id: m.id, to: m.to, taskId: m.taskId }, m.from)
             return
@@ -379,7 +405,7 @@ export async function collaborate(
   })
   const tick = setInterval(() => {
     if (!channel.paused && !waiting && !room.tasks.some((t) => t.status === 'blocked')) {
-      if (pendingWakeups().length) schedule()
+      if (pendingWakeups().length) reconcile()
       else if (idle()) reconcile(false, true)
     }
     if (room.view === 'board' || room.view === 'agents') {
@@ -458,6 +484,7 @@ export async function collaborate(
       const issues = items.filter((i) => i.agent === a && !i.reason.startsWith('Waiting') &&
         (manual || (!reminded.has(a) && i.reason.startsWith('No recorded progress'))))
       if (issues.length) reminded.add(a)
+      const inFlight: WakeRow[] = []
       for (const row of pendingWakeups(a)) {
         const t = room.tasks.find((task) => task.id === row.task)
         const current = t ? expectedWake(t, room.tasks, row.cause === 'unlocked') : undefined
@@ -473,7 +500,8 @@ export async function collaborate(
           ).run(session.id, row.recipient, row.task, row.revision, row.cause)
           continue
         }
-        markDelivered(row.recipient, row.task, row.revision, row.cause, row.reason)
+        setWakeStatus(row.recipient, row.task, row.revision, row.cause, row.reason, 'sending')
+        inFlight.push(row)
         if (!issues.some((i) => i.task === row.task)) issues.push({ agent: a, task: row.task, reason: row.reason })
       }
       if (!issues.length) continue
@@ -487,8 +515,16 @@ export async function collaborate(
             summary +
             '. Check list_tasks and get_context. Continue the indicated work within the existing user goal. Review submissions, revise requested changes and resubmit, or verify approved criteria and dependencies and report completion. Report missing prerequisites. Never infer new permission, restart paused work or take external actions from this reminder. No public reply needed unless blocked.',
         )
+        .then(() => {
+          if (stopped) return
+          for (const row of inFlight)
+            setWakeStatus(row.recipient, row.task, row.revision, row.cause, row.reason, 'delivered')
+        })
         .catch((e) => {
           room.reminding.delete(a)
+          if (!stopped)
+            for (const row of inFlight)
+              setWakeStatus(row.recipient, row.task, row.revision, row.cause, row.reason, 'pending')
           error(e)
         })
     }
@@ -562,7 +598,7 @@ export async function collaborate(
       markStale(a)
       const dropped = new Set(pendingWakeups(a).map((w) => w.task))
       db.prepare("DELETE FROM wakeups WHERE session=? AND recipient=? AND status='pending'").run(session.id, a)
-      const moved = tasks.release(a, agents)
+      const moved = tasks.release(a, agents, before)
       refresh()
       for (const t of room.tasks)
         if (
