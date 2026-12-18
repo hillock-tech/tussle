@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { installRetention } from './retention.js'
 import { all, type Agent } from './profile.js'
+import { next } from './roster.js'
 import { z } from 'zod'
 import { metadata, tool, type ExtraTool } from './messaging.js'
 
@@ -207,6 +209,7 @@ export class Tasks {
     }
     db.exec('BEGIN IMMEDIATE')
     try {
+      installRetention(db)
       const missing = db.prepare('SELECT rowid,session FROM tasks WHERE ref IS NULL ORDER BY rowid').all()
       const next = db.prepare('UPDATE tasks SET ref=(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?) WHERE rowid=?')
       for (const row of missing) next.run(row.session as string, row.rowid as number)
@@ -226,11 +229,15 @@ export class Tasks {
     return String(row.id)
   }
 
-  // Submissions are counted from the audit log, so they need no extra state to migrate.
   submission(id: string) {
-    return Number(
-      this.db.prepare("SELECT count(*) n FROM task_events WHERE task=? AND action='submit'").get(id)!.n,
-    )
+    return Number(this.db.prepare('SELECT submissions FROM task_totals WHERE task=?').get(id)?.submissions ?? 0)
+  }
+
+  // A shared artifact in this session, with the parts each agent has opened.
+  private shared(id: string): { parts: string[]; readers?: Partial<Record<string, number[]>> } | undefined {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='artifacts'").get()) return
+    const row = this.db.prepare('SELECT info FROM artifacts WHERE session=? AND id=?').get(this.session, id)
+    return row ? JSON.parse(String(row.info)) : undefined
   }
 
   reviews(id: string): ReviewRecord[] {
@@ -342,19 +349,45 @@ export class Tasks {
   // Serialize the transition and its audit event across processes sharing a session.
   // An agent was turned off. Work it was doing goes back to the board, and cards
   // waiting on its approval or completion move to the next active agent.
-  release(a: Agent, active: readonly Agent[]) {
+  // Pass the roster before the change so reviews routed to the agent move to a new reviewer
+  // under the same revision, even when the agent owned no cards.
+  release(a: Agent, active: readonly Agent[], before: readonly Agent[] = all.filter((x) => x === a || active.includes(x))) {
     const order = [...all.slice(all.indexOf(a) + 1), ...all.slice(0, all.indexOf(a))]
     const heir = order.find((x) => active.includes(x))
-    return this.list()
-      .filter((t) => t.owner === a && !['open', 'complete', 'recorded'].includes(t.status))
-      .map((t) =>
-        this.change('tussle', 'release', t.id, a + ' turned off', (task) => {
-          if (['claimed', 'changes'].includes(task.status) || !heir) {
-            task.owner = null
-            task.status = 'open'
-          } else task.owner = heir
-        }),
-      )
+    // One transaction and one revision for the whole roster change.
+    return this.write(() => {
+      const tasks = this.list()
+      const moved = tasks
+        .filter((t) => t.owner === a && !['open', 'complete', 'recorded'].includes(t.status))
+        .map((t) =>
+          this.apply('tussle', 'release', t.id, a + ' turned off', (task) => {
+            if (['claimed', 'changes'].includes(task.status) || !heir) {
+              task.owner = null
+              task.status = 'open'
+            } else task.owner = heir
+          }, tasks),
+        )
+      const rerouted = tasks
+        .filter((t) => t.status === 'review' && t.owner && t.owner !== a && before.includes(t.owner))
+        .filter((t) => next(t.owner!, before) !== next(t.owner!, active.includes(t.owner!) ? active : before))
+        .map((t) => t.id)
+      const changed = [...new Set([...moved.map((t) => t.id), ...rerouted])]
+      if (changed.length) this.bump(changed)
+      return moved.map((t) => ({ ...t, updated: Date.now() }))
+    })
+  }
+
+  // Run a board write and its revision bump in one transaction so readers never see half of it.
+  private write<T>(run: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = run()
+      this.db.exec('COMMIT')
+      return result
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
   }
 
   private change(
@@ -365,42 +398,50 @@ export class Tasks {
     apply: (task: Task, tasks: Task[]) => void,
     description?: string,
   ): Task {
-    this.db.exec('BEGIN IMMEDIATE')
-    let task: Task
-    try {
-      const tasks = this.list()
-      if (actor !== 'user' && actor !== 'tussle' && tasks.some((t) => t.status === 'blocked'))
-        throw Error('Waiting for a user decision.')
-      const found = tasks.find((t) => t.id === id)
-      if (!found && !description) throw Error('Unknown task.')
-      task = found ?? { id, owner: null, description: description!, status: 'open', rounds: 0, note: '' }
-      task.details ??= empty()
-      apply(task, tasks)
-      this.db.prepare('INSERT OR REPLACE INTO task_details VALUES(?,?)').run(id, JSON.stringify(task.details))
-      task.note = note
-      if (!found)
-        this.db
-          .prepare(
-            `INSERT INTO tasks(id,session,description,status,ref)
-            VALUES(?,?,?,?,(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?))`,
-          )
-          .run(id, this.session, task.description, task.status, this.session)
-      else
-        this.db
-          .prepare('UPDATE tasks SET owner=?, status=? WHERE id=? AND session=?')
-          .run(task.owner, task.status, id, this.session)
-      this.db
-        .prepare('INSERT INTO task_events(task,actor,action,note,rounds) VALUES(?,?,?,?,?)')
-        .run(id, actor, action, note, task.rounds)
+    const task = this.write(() => {
+      const task = this.apply(actor, action, id, note, apply, this.list(), description)
       this.bump([id])
       if (actor === 'user') this.decision('user', id + ' ' + action + ' ' + note)
-      this.db.exec('COMMIT')
-    } catch (e) {
-      this.db.exec('ROLLBACK')
-      throw e
-    }
+      return task
+    })
     if (task.status === 'blocked') this.onBlocked(task)
     return { ...task, updated: Date.now() }
+  }
+
+  // Apply one card transition and its audit event. Call inside write().
+  private apply(
+    actor: Agent | 'user' | 'tussle',
+    action: string,
+    id: string,
+    note: string,
+    apply: (task: Task, tasks: Task[]) => void,
+    tasks: Task[],
+    description?: string,
+  ): Task {
+    if (actor !== 'user' && actor !== 'tussle' && tasks.some((t) => t.status === 'blocked'))
+      throw Error('Waiting for a user decision.')
+    const found = tasks.find((t) => t.id === id)
+    if (!found && !description) throw Error('Unknown task.')
+    const task = found ?? { id, owner: null, description: description!, status: 'open', rounds: 0, note: '' }
+    task.details ??= empty()
+    apply(task, tasks)
+    this.db.prepare('INSERT OR REPLACE INTO task_details VALUES(?,?)').run(id, JSON.stringify(task.details))
+    task.note = note
+    if (!found)
+      this.db
+        .prepare(
+          `INSERT INTO tasks(id,session,description,status,ref)
+          VALUES(?,?,?,?,(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?))`,
+        )
+        .run(id, this.session, task.description, task.status, this.session)
+    else
+      this.db
+        .prepare('UPDATE tasks SET owner=?, status=? WHERE id=? AND session=?')
+        .run(task.owner, task.status, id, this.session)
+    this.db
+      .prepare('INSERT INTO task_events(task,actor,action,note,rounds) VALUES(?,?,?,?,?)')
+      .run(id, actor, action, note, task.rounds)
+    return task
   }
 
   create(a: Agent, description: string, criteria: string[] = [], dependencies: string[] = []) {
@@ -441,6 +482,10 @@ export class Tasks {
     if (report && action !== 'progress' && action !== 'submit') throw Error('Use progress or submit for a report.')
     if (action === 'submit' && report?.state && report.state !== 'working')
       throw Error('Submit only working tasks. Use progress to report waiting or paused.')
+    // A shared artifact is cited by its id. It must exist so the reviewer can open it.
+    for (const v of [...(report?.artifact ? [report.artifact] : []), ...(report?.artifacts ?? [])])
+      if (v.kind === 'artifact' && !this.shared(v.ref.trim()))
+        throw Error('Unknown shared artifact ' + v.ref + '. Share it with share_artifact first.')
     return this.change(a, action, id, note === undefined ? '' : metadata(note), (t, tasks) => {
       const d = t.details!
       delete d.automatic
@@ -494,6 +539,24 @@ export class Tasks {
           if (latest?.version && r.version?.trim() !== latest.version)
             throw Error('You reviewed ' + r.kind + ' ' + latest.ref + ' at ' + (r.version ?? 'no version') +
               ' but ' + latest.version + ' is current. Read it again.')
+        }
+        // A reference is not evidence. Shared artifacts cited by the review must exist. A full
+        // review needs every part of each shared artifact on the card or in its refs opened by
+        // this reviewer; otherwise review it as partial and say what is missing.
+        const cited = (evidence?.refs ?? []).filter((r) => r.kind === 'artifact').map((r) => r.ref.trim())
+        for (const ref of cited)
+          if (!this.shared(ref)) throw Error('Unknown shared artifact ' + ref + '. Cite one from read_artifact.')
+        if ((evidence?.coverage ?? 'full') === 'full') {
+          const onCard = action === 'approve' ? d.artifacts.filter((v) => v.kind === 'artifact').map((v) => v.ref) : []
+          for (const ref of new Set([...onCard, ...cited])) {
+            const info = this.shared(ref)
+            const opened = info?.readers?.[a] ?? []
+            const parts = info?.parts.length ?? 0
+            const read = info ? info.parts.filter((_, i) => opened.includes(i + 1)).length : 0
+            if (!info || read < parts)
+              throw Error('You opened ' + read + ' of ' + parts + ' parts of artifact ' + ref.slice(0, 8) +
+                '. Read them with read_artifact, or set coverage partial and say what is missing.')
+          }
         }
         // A resubmission with new evidence needs a review that names each new item,
         // so an approval of the old commit cannot clear the new one.
@@ -596,7 +659,7 @@ export class Tasks {
               submission: this.submission(t.id),
               reviews: this.reviews(t.id).slice(-6),
               history: history.slice(-historyLimit),
-              historyTotal: history.length,
+              historyTotal: Number(this.db.prepare('SELECT events FROM task_totals WHERE task=?').get(t.id)!.events),
             }
           }),
         }
@@ -604,8 +667,8 @@ export class Tasks {
       const submissions = new Map(
         this.db
           .prepare(
-            `SELECT e.task,count(*) n FROM task_events e JOIN tasks t ON t.id=e.task
-            WHERE t.session=? AND e.action='submit' GROUP BY e.task`,
+            `SELECT e.task,e.submissions n FROM task_totals e JOIN tasks t ON t.id=e.task
+            WHERE t.session=? AND e.submissions>0`,
           )
           .all(this.session)
           .map((row) => [String(row.task), Number(row.n)]),
@@ -768,7 +831,7 @@ export class Tasks {
     ),
     tool(
       'update_task',
-      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact or artifacts (kind and short ref, never content or private links; optional version such as a commit or mix, and range such as 0:42 or L10-L20). New evidence after approval reopens the card for review. Explain waiting or paused in note. Submit for independent review; submit also accepts a report. Peer may approve or request_changes with a note and an optional review: the submission number read, coverage full or partial, what could not be checked, and the refs examined. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
+      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact or artifacts (kind and short ref, never content or private links; optional version such as a commit or mix, and range such as 0:42 or L10-L20). Cite a shared artifact as kind artifact with its id. New evidence after approval reopens the card for review. Explain waiting or paused in note. Submit for independent review; submit also accepts a report. Peer may approve or request_changes with a note and an optional review: the submission number read, coverage full or partial, what could not be checked, and the refs examined. A full approval requires opening every part of each shared artifact on the card. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
       z.strictObject({
         id,
         action: z.enum(actions),

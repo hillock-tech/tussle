@@ -541,3 +541,74 @@ test('coordination cost per verified goal includes denied work and recovery', as
   }
   assert.deepEqual(await measure(true), await measure(false))
 })
+
+// Fault injection runs outside the byte comparison so the pinned workload stays fixed.
+test('lost and duplicate pages converge after a concurrent claim across all board sizes', async () => {
+  for (const count of [2, 3]) {
+    const members = all.slice(0, count)
+    for (const size of sizes) {
+      const db = new DatabaseSync(':memory:')
+      let connection: Awaited<ReturnType<typeof connect>> | undefined
+      try {
+        seed(db, size, members)
+        const tasks = new Tasks(db, 'fixture', () => assert.fail())
+        const server = await connect(tasks, members)
+        connection = server
+        const readers = members.flatMap((agent) =>
+          [false, true].map((peer) => {
+            const cards = new Map<string, Card>()
+            async function read(args: Record<string, unknown> = {}): Promise<Page> {
+              const text = await server.read(agent, peer, { version: 1, ...args })
+              if (!peer) assert.doesNotMatch(text, /private example|synthetic fixture/)
+              return JSON.parse(text)
+            }
+            function apply(page: Page) {
+              for (const card of page.changes) cards.set(card.id, card)
+              for (const id of page.removed ?? []) cards.delete(id)
+            }
+            return { agent, cards, read, apply }
+          }),
+        )
+        const base = tasks.revision()
+        for (const reader of readers) reader.apply(await reader.read())
+        const first = tasks.create('claude', 'private example one')
+        const second = tasks.create('claude', 'private example two')
+        const high = tasks.revision()
+        const retries = []
+        for (const reader of readers) {
+          const page = await reader.read({ since: base, limit: 1 })
+          assert.ok(page.next)
+          assert.equal(page.changes[0].id, first.id)
+          reader.apply(page)
+          const cursor = page.next
+          await reader.read({ cursor }) // Lost after the server returned it.
+          retries.push({ reader, cursor })
+        }
+        tasks.claim('claude', first.id)
+        for (const { reader, cursor } of retries) {
+          const retry = await reader.read({ cursor })
+          assert.equal(retry.revision, high)
+          assert.equal(retry.next, null)
+          assert.deepEqual(
+            retry.changes.map((c) => c.id),
+            [second.id],
+          )
+          reader.apply(retry)
+          const duplicate = await reader.read({ cursor })
+          assert.deepEqual(duplicate, retry)
+          reader.apply(duplicate)
+          // Advance only after the missing page has arrived.
+          reader.apply(await reader.read({ since: retry.revision }))
+          assert.equal(reader.cards.get(first.id)?.status, reader.agent === 'claude' ? 'claimed' : undefined)
+          assert.equal(reader.cards.get(second.id)?.action, 'claim')
+          const fresh = await reader.read()
+          assert.equal(fresh.next, null)
+          assert.deepEqual(reader.cards, new Map(fresh.changes.map((c) => [c.id, c])))
+        }
+      } finally {
+        await connection?.close()
+        db.close()
+      }
+    }
+  }
+})

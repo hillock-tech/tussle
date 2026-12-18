@@ -244,3 +244,47 @@ test('scoped reads cut board bytes on a large board with a completed backlog', (
   // A no-change read stays small however long the backlog grows.
   assert(bytes(read('claude', { since: revision })) < 120)
 })
+
+test('turning an agent off moves its cards under one revision', (t) => {
+  const { tasks, read } = fixture(t)
+  const claimed = tasks.create('codex', 'Draft').id
+  tasks.claim('codex', claimed)
+  const review = tasks.create('codex', 'Review me').id
+  tasks.claim('codex', review)
+  tasks.update('codex', review, 'submit', 'ready')
+  const approved = tasks.create('codex', 'Approved').id
+  tasks.claim('codex', approved)
+  tasks.update('codex', approved, 'submit', 'ready')
+  tasks.update('claude', approved, 'approve', 'fine')
+  const before = read('antigravity', { scope: 'all' }).revision
+
+  const moved = tasks.release('codex', ['claude', 'antigravity'])
+  assert.deepEqual(moved.map((m) => m.id).sort(), [approved, claimed, review].sort())
+  const delta = read('antigravity', { scope: 'all', since: before })
+  assert.equal(delta.revision, before + 1)
+  assert.deepEqual(ids(delta.changes), [approved, claimed, review].sort())
+  const byId = new Map(delta.changes.map((c) => [c.id, c]))
+  assert.equal(byId.get(claimed)!.status, 'open')
+  assert.equal(byId.get(review)!.owner, 'antigravity')
+  assert.equal(byId.get(approved)!.action, 'complete')
+  // Nothing left to move: no new revision.
+  assert.deepEqual(tasks.release('codex', ['claude', 'antigravity']), [])
+  assert.equal(read('antigravity', { scope: 'all' }).revision, before + 1)
+})
+
+test('turning off a reviewer with no cards still stamps the reviews it was routed', (t) => {
+  const { tasks, read } = fixture(t)
+  const routed = tasks.create('claude', 'Needs review').id
+  tasks.claim('claude', routed)
+  tasks.update('claude', routed, 'submit', 'ready')
+  const other = tasks.create('antigravity', 'Reviewed by claude').id
+  tasks.claim('antigravity', other)
+  tasks.update('antigravity', other, 'submit', 'ready')
+  const before = read('antigravity', { scope: 'all' }).revision
+
+  // codex reviewed claude's card; antigravity's reviewer (claude) is unchanged.
+  assert.deepEqual(tasks.release('codex', ['claude', 'antigravity'], ['claude', 'codex', 'antigravity']), [])
+  const delta = read('antigravity', { scope: 'all', since: before })
+  assert.equal(delta.revision, before + 1)
+  assert.deepEqual(ids(delta.changes), [routed])
+})
