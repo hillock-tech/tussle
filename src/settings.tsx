@@ -1,7 +1,8 @@
 import { Box, Text } from 'ink'
 import { agents, config, saveConfig, type Pair, type Agent } from './profile.js'
+import { alike } from './contrast.js'
 
-const palette = {
+export const palette = {
   Peach: '#ff996e',
   Mint: '#51dcb6',
   Sky: '#78bcff',
@@ -16,8 +17,10 @@ export const names = { ...defaults }
 export const accent = {
   claude: palette.Peach,
   codex: palette.Mint,
-  both: palette.Lilac,
-  you: palette.Sky,
+  // Lilac stays free for a third agent. Sky and Lilac blur together with
+  // deuteranopia, so your own messages use a paler blue that stays apart from every agent.
+  both: palette.Gold,
+  you: '#b6e6ff',
   tussle: palette.Gold,
 }
 export type Appearance = { names: Pair; colors: Pair; playful: boolean }
@@ -34,7 +37,7 @@ function validate(p: Appearance) {
     if (typeof name !== 'string' || !/^[a-z][a-z0-9_-]{0,9}$/i.test(name))
       throw Error('Use 1–10 letters, digits, _ or - and start with a letter.')
     const key = name.toLowerCase()
-    if (['you', 'both', 'tussle', ...agents].includes(key) && key !== a)
+    if (['you', 'both', 'all', 'tussle', ...agents].includes(key) && key !== a)
       throw Error('That handle is reserved.')
     if (!Object.hasOwn(palette, p.colors?.[a])) throw Error('Unknown color.')
   }
@@ -58,7 +61,7 @@ export function address(line: string) {
   if (!m) return
   const key = m[1].toLowerCase()
   const target =
-    key === 'both' ? ('both' as const) : agents.find((a) => a === key || names[a].toLowerCase() === key)
+    key === 'both' || key === 'all' ? ('both' as const) : agents.find((a) => a === key || names[a].toLowerCase() === key)
   if (target) return { target, prefix: m[0] }
 }
 
@@ -113,6 +116,17 @@ export class SettingsMenu {
 
 export function Settings({ menu, width, rows }: { menu: SettingsMenu; width: number; rows: number }) {
   const { draft, index, editing, error } = menu
+  const clash = agents.flatMap((a, i) =>
+    agents
+      .slice(i + 1)
+      .filter((b) =>
+        alike(
+          palette[draft.colors[a] as keyof typeof palette],
+          palette[draft.colors[b] as keyof typeof palette],
+        ),
+      )
+      .map((b) => defaults[a] + ' and ' + defaults[b]),
+  )[0]
   const items = agents.flatMap((a) => {
     const color = palette[draft.colors[a] as keyof typeof palette]
     return [
@@ -157,8 +171,9 @@ export function Settings({ menu, width, rows }: { menu: SettingsMenu; width: num
           </Text>
         ))}
         {rows >= 15 && <Box height={1} />}
-        <Text color={error ? 'red' : undefined} wrap="truncate">
+        <Text color={error ? 'red' : clash ? 'yellow' : undefined} wrap="truncate">
           {error ||
+            (clash && editing === undefined ? clash + ' look alike to some color-blind users' : '') ||
             (editing !== undefined ? 'Ctrl+U clear  ↵ set  Esc back' : '↑↓ move  ←→ change  ↵ select')}
         </Text>
         <Text dimColor>Esc cancel</Text>
