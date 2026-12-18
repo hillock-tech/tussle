@@ -28,7 +28,7 @@ const clean = (s: string) =>
     .trim()
 const clock = (time: string) => new Date(time).toTimeString().slice(0, 5)
 const number = (room: Room, t: Task) => '#' + String(room.tasks.indexOf(t) + 1).padStart(2, '0')
-const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex) → @(claude|codex)$/.test(r.label))
+const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex|antigravity) → @(claude|codex|antigravity)$/.test(r.label))
 type Panel = 'activity' | 'task' | 'agents' | 'feed' | 'decisions'
 // Visible columns for this width. The window stays put while the selected column
 // is inside it, so wheeling over a lane never shifts the lanes under the pointer.
@@ -54,7 +54,7 @@ export class BoardNav {
   open(room: Room, workers = false) {
     this.first = -1
     this.typing = true
-    this.agent = workers ? 'claude' : undefined
+    this.agent = workers ? agents[0] : undefined
     this.panel = workers ? 'agents' : undefined
     this.scroll = 0
     const first =
@@ -137,7 +137,7 @@ function details(room: Room, nav: BoardNav, width: number) {
   }
   const task = nav.panel === 'task' ? nav.selected(room.tasks) : undefined
   if (nav.panel === 'agents') {
-    const a = nav.agent || 'claude'
+    const a = nav.agent && agents.includes(nav.agent) ? nav.agent : agents[0]
     add(names[a] + ' · ' + room.status[a] + ' · ' + room.pair[a], tint[a])
     add('SUBAGENTS   ' + room.running(a) + ' running', purple)
     add((room.bots[a].model || 'default model') + ' · ' + effortLabel(room.bots[a]) + ' effort', grey)

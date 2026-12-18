@@ -15,7 +15,7 @@ const commands = [
   { name: '/capabilities', help: 'Search connected tools for both agents', args: '[QUERY]' },
   { name: '/artifacts', help: 'List shared sources and readers' },
   { name: '/continue', help: 'Continue from the last saved review decision' },
-  { name: '/handoff', help: 'Request a handoff summary', args: 'claude|codex' },
+  { name: '/handoff', help: 'Request a handoff summary', args: 'claude|codex|antigravity' },
   { name: '/paths', help: 'Show working directories' },
   { name: '/preview', help: 'Compare worktrees and check committed heads for conflicts' },
   { name: '/tools', help: 'Toggle full tool details' },

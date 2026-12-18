@@ -220,3 +220,25 @@ test('settings turn agents on and off but keep two on', async () => {
   at(11)
   assert.deepEqual(menu.on, ['claude', 'codex', 'antigravity'])
 })
+
+test('a session without Claude shows Antigravity peer messages and opens on its first member', async (t) => {
+  const { enlist } = await import('../src/profile.js')
+  const { Room } = await import('../src/ui.js')
+  const { board } = await import('../src/board.js')
+  enlist(['codex', 'antigravity'])
+  t.after(() => enlist(['claude', 'codex']))
+  const session = { history: () => [], record() {}, isolated: false, paths: { codex: '.', antigravity: '.' } }
+  const pair = { codex: 'regular', antigravity: 'regular' }
+  const room = new Room(session as any, pair, { codex: 'ChatGPT', antigravity: 'Google' })
+  for (const a of ['codex', 'antigravity'] as const) room.bots[a] = { commands: [] } as any
+  room.add('@antigravity → @codex', 'Lookup done')
+  room.nav.open(room, true)
+  assert.equal(room.nav.agent, 'codex')
+  room.view = 'board'
+  assert.match(
+    board(room, 100)
+      .map((l) => l.text)
+      .join('\n'),
+    /Lookup done/,
+  )
+})

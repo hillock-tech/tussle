@@ -401,7 +401,7 @@ function message(row: Row, width: number, compact = false) {
             ? accent.tussle
             : accent.both
   const text = clean(redact(row.text).replaceAll('\r\n', '\n')).replaceAll('\t', '    ')
-  const reply = /^@(claude|codex) → @you$/.test(label)
+  const reply = /^@(claude|codex|antigravity) → @you$/.test(label)
   const body = reply ? markdown(text, width - 2, compact) : text
   const lines: Line[] = [
     {
@@ -672,7 +672,7 @@ export function Screen({
     if (room.view !== 'comms' && r.label.endsWith(' · note')) continue
     if (
       room.view === 'comms' &&
-      !/^@(claude|codex) → @(claude|codex)|^MCP capabilities|^Comms|^Decision|^Task|^Help|^claude$|^codex$|[Ee]rror/.test(
+      !/^@(claude|codex|antigravity) → @(claude|codex|antigravity)|^MCP capabilities|^Comms|^Decision|^Task|^Help|^claude$|^codex$|^antigravity$|[Ee]rror/.test(
         r.label,
       )
     )
@@ -908,7 +908,7 @@ export function Screen({
       if (!state.recall) {
         if (down) return
         const items = room.rows.flatMap((r) => {
-          const a = /^@you → @(claude|codex|both)$/.exec(r.label)?.[1]
+          const a = /^@you → @(claude|codex|antigravity|both)$/.exec(r.label)?.[1]
           return a ? [(a === focus && !/^[!@]/.test(r.text.trimStart()) ? '' : '@' + a + ' ') + r.text] : []
         })
         if (!items.length) return
@@ -945,7 +945,7 @@ export function Screen({
         return
       }
       if (line === '/copy') {
-        const reply = room.rows.findLast((r) => /^@(claude|codex) → @you$/.test(r.label) && r.text.trim())
+        const reply = room.rows.findLast((r) => /^@(claude|codex|antigravity) → @you$/.test(r.label) && r.text.trim())
         mouse.copyMessage(reply?.text)
         if (state.saved) restoreDraft()
         else edit('')

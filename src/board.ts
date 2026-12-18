@@ -94,7 +94,7 @@ export function board(room: Room, width: number) {
   }
   if (room.view !== 'agents') delegates()
   const handoffs = room.rows
-    .filter((row) => /^@(claude|codex) → @(claude|codex)$/.test(row.label))
+    .filter((row) => /^@(claude|codex|antigravity) → @(claude|codex|antigravity)$/.test(row.label))
     .slice(-5)
     .reverse()
   section('PEER MESSAGES   ' + (room.collaboration?.paused() ? 'paused' : 'live'))
