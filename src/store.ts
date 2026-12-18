@@ -75,6 +75,7 @@ export class Store {
    CREATE TABLE IF NOT EXISTS messages(session TEXT, agent TEXT, kind TEXT, text TEXT, time TEXT);
    CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY);
    CREATE TABLE IF NOT EXISTS session_info(id TEXT PRIMARY KEY,name TEXT,updated INTEGER);
+   CREATE TABLE IF NOT EXISTS workspace_base(session TEXT PRIMARY KEY, sha TEXT);
    CREATE INDEX IF NOT EXISTS message_session ON messages(session);
    INSERT OR IGNORE INTO session_info(id,updated)
      SELECT id,coalesce((SELECT max(unixepoch(time))*1000 FROM messages WHERE session=s.id),0) FROM sessions s;
@@ -119,15 +120,15 @@ export class Store {
       .run(id, Date.now())
   }
   open(pair: Pair, c: Settings, choice?: string) {
-    let isolated = false
+    let launchHead: string | undefined
     if (this.repo) {
       try {
-        git(this.root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
-        isolated = true
+        launchHead = git(this.root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
       } catch (e: any) {
         if (e.status !== 1) throw e
       }
     }
+    const isolated = !!launchHead
     const profilesForPair = agents.map((a) => c[a].profiles[pair[a]])
     const hash = (profiles: typeof profilesForPair) =>
       createHash('sha256')
@@ -149,17 +150,30 @@ export class Store {
       )
     const id = resume ? prev.id : randomUUID()
     const paths = { claude: this.root, codex: this.root }
-    if (isolated && this.repo) {
+    let workspaceWarning: string | undefined
+    let baseCommit = launchHead
+    if (launchHead && this.repo) {
+      if (resume) {
+        const saved = this.db.prepare('SELECT sha FROM workspace_base WHERE session=?').get(id)
+        baseCommit = saved?.sha as string | undefined
+      }
+      try {
+        if (git(this.root, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'))
+          workspaceWarning = 'Uncommitted changes in the launch checkout are excluded from agent worktrees. Use /paths to see where agents work.'
+      } catch {
+        workspaceWarning = 'Could not check the launch checkout. Worktrees exclude uncommitted changes.'
+      }
       const trees = privateDir(join(this.dir, 'worktrees'))
       const base = privateDir(join(trees, id))
       const start = relative(this.repo, this.root)
       for (const a of agents) {
         const tree = join(base, a)
-        if (!resume) git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, 'HEAD')
+        if (!resume) git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, launchHead)
         if (!existsSync(join(tree, '.git'))) throw Error('Missing worktree ' + tree)
         paths[a] = join(tree, start)
         mkdirSync(paths[a], { recursive: true })
       }
+      if (!resume) this.db.prepare('INSERT INTO workspace_base VALUES(?,?)').run(id, launchHead)
     }
     if (!resume)
       this.db.prepare('INSERT INTO sessions VALUES(?,?,?,NULL,NULL)').run(id, profiles, fingerprint)
@@ -227,6 +241,9 @@ export class Store {
         record(a, nativeId ? 'link' : 'reset', { prior, nativeId })
       },
       isolated,
+      baseCommit,
+      launchHead,
+      workspaceWarning,
       ids,
       log,
       record,

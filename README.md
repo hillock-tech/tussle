@@ -36,7 +36,7 @@ happens when the results change. Claim tasks and review each other’s work.
 Press **Ctrl+B** to watch the board. You can keep typing there. When you come back later, run `tussle -c` in the same directory to reopen both sessions.
 
 > **Before you start**  
-> In a Git repo with a commit, each agent gets a separate branch and worktree starting at HEAD. Uncommitted changes stay in your original checkout. Without a commit, both agents edit the same files. Use `/paths` to see exactly where they’re working.
+> In a Git repo with a commit, each agent gets a separate branch and worktree starting at HEAD. Uncommitted changes stay in your original checkout. Without a commit, both agents edit the same files. The header shows which mode you're in, and chat warns you when uncommitted changes are left out. Use `/paths` to see exactly where they’re working and `/preview` to compare each agent’s branch with where it started.
 
 ## One conversation, two contexts
 

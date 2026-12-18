@@ -71,6 +71,7 @@ The full-screen chat handles scrolling itself. The wheel also navigates session 
 | Ctrl+F | Find literal text in the current view, including collapsed tool calls and diffs in chat. Enter or ↑ goes to an older match, ↓ to a newer one. Esc restores your place and draft. |
 | Ctrl+B / 4 / /board | Toggle the live board with Ctrl+B or an empty-draft 4. Use /chat to return. |
 | /agents | Open the board with native subagents first. |
+| /preview | Compare each agent's branch with its starting commit. See [Directory sessions](#directory-sessions). |
 | /paths, /help, /quit | Show working directories, show help or exit. Ctrl+C clears a draft. With empty input, press Ctrl+C twice within two seconds to quit. |
 | /auto on, /auto off | Auto-accept tool permissions on user and peer turns, including commands, file edits and access to external services. Starts on. Questions still ask. Git commands are included. |
 | /model | Pick a model with ↑↓ and Enter. Esc closes the picker. Use `@claude /model` or `@codex /model` to target a specific agent. |
@@ -151,6 +152,10 @@ Tussle stores its database in `.tussle/tussle.db` and private append-only JSONL 
 
 - **Without Git or before the first commit**, both agents use the launch directory directly. They can overwrite each other's changes.
 - **With a committed Git repository**, each agent works on a separate branch under `.tussle/worktrees/<session>/<agent>/`, starting in the corresponding subdirectory. Worktrees start at committed HEAD and exclude uncommitted changes. Switching between shared and isolated modes starts a new session pair.
+
+The header shows **Shared directory** or **Separate worktrees**. If your launch checkout has uncommitted or untracked changes when you open a pair, chat shows a warning that the agents can't see them. Commit first if the agents need those changes.
+
+Use `/preview` to compare each agent's branch with the commit it started from. It shows a diff stat and the first 60 lines of the patch for each agent. It includes committed and uncommitted tracked changes and leaves out untracked files. In a shared directory, there are no branches to compare.
 
 Git commands follow ordinary shell permissions. Auto can approve pulls, merges and pushes, including on peer turns. Claude's existing permissions can allow tools without a prompt. Codex starts read-only with approvals on request.
 
