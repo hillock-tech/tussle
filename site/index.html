@@ -53,6 +53,8 @@ pre .c{color:var(--muted)}
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:24px;align-items:start}
 .steps h3{margin:0 0 10px;font-size:17px}
 .steps p{color:var(--muted);margin:0 0 12px;font-size:15.5px}
+.note{margin:24px 0 20px;padding:16px 20px;border:1px solid var(--line);border-left:3px solid var(--violet);border-radius:12px;background:var(--panel);color:var(--muted);font-size:15px}
+.note strong{color:var(--text)}
 footer{border-top:1px solid var(--line);margin-top:80px;padding:28px 0 48px;color:var(--muted);font-size:14px}
 footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 @media (max-width:640px){nav .links a.hide{display:none}.hero{padding-top:32px}section{padding-top:56px}}
@@ -107,27 +109,31 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
   <section id="start">
     <h2>Quick start</h2>
-    <p class="lead">You'll need Node.js 22.13+, macOS or Linux, Git, and plan logins for at least two agents (Claude Code, Codex, and optionally Antigravity CLI with a Google login). API keys aren't supported.</p>
+    <p class="lead">On macOS or Linux, install Node.js 22.13+, Git, and at least two of Claude Code, Codex and Antigravity CLI (<code>agy</code>). Sign in to each with your subscription (Google login for Antigravity). API keys aren't supported.</p>
     <div class="steps">
       <div>
-        <h3>1. Install</h3>
+        <h3>1. Install &amp; check profiles</h3>
+<pre><code>npm install -g tussle
+tussle profiles  <span class="c"># checks binaries, versions &amp; logins</span></code></pre>
+        <p>Every agent with a verified plan login joins automatically, as long as at least two are ready. Upgrade later with <code>npm install -g tussle@latest</code>.</p>
+        <p><strong>Want Antigravity today?</strong> npm <code>0.1.2</code> requires Claude Code and Codex. Three-agent support is on <code>main</code> (shipping in <code>0.2.0</code>):</p>
 <pre><code>git clone https://github.com/hillock-tech/tussle.git
-cd tussle
-npm ci
-npm run build
-npm link
-tussle profiles  <span class="c"># checks logins for Claude, Codex &amp; Antigravity</span></code></pre>
-        <p>Using Antigravity CLI? Install <code>agy</code> and sign in with <code>agy login</code>. Toggle active agents anytime in <code>/settings</code>.</p>
+cd tussle &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm link
+agy login &amp;&amp; tussle profiles</code></pre>
       </div>
       <div>
         <h3>2. Start a session</h3>
-        <p>In a trusted project directory, run <code>tussle</code> and give All a goal and a way to divide it:</p>
+        <p>In a trusted project directory, run <code>tussle</code>. Auto approvals are on by default—use <code>tussle --no-auto</code> to review tool requests manually. Give <strong>All</strong> a goal and a way to divide it:</p>
 <pre><code>Add keyboard navigation to search. Claude, own
-the UI. Codex, test what happens when results
-change. Antigravity, review edge cases. Claim
-tasks and review each other's work.</code></pre>
-        <p>Press <code>Ctrl+B</code> to watch the board. Run <code>tussle -c</code> later to reopen the session.</p>
+the UI. Codex, test what happens when the
+results change. Antigravity, check screen
+reader focus. Claim tasks and review each
+other's work.</code></pre>
+        <p>Press <code>Ctrl+B</code> to watch the board, and press <code>I</code> or <code>Ctrl+B</code> to return to chat and write a message. Use <code>/settings</code> to toggle agents on or off live, and run <code>tussle -c</code> later to reopen the session.</p>
       </div>
+    </div>
+    <div class="note">
+      <strong>Shared folder by default:</strong> every agent edits your current files, including uncommitted changes. To isolate edits on separate Git branches starting at <code>HEAD</code>, run <code>tussle --worktree</code> in a repo with a commit. Use <code>/paths</code> to inspect directories; resuming keeps the original workspace.
     </div>
     <p><a href="https://github.com/hillock-tech/tussle/blob/main/docs/guide.md">Read the full guide →</a></p>
   </section>
