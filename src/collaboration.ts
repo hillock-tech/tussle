@@ -99,7 +99,7 @@ export async function collaborate(
       ...artifacts.tools,
       tool(
         'link_activity',
-        'Associate one of your own untracked activity groups from get_context with a task you own.',
+        'Associate one of your own untracked activity groups from get_context with a task you own. Link only groups you recognize as relevant.',
         z.strictObject({ id: z.uuid(), activity: z.uuid() }),
         (actor, args) => {
           if (blocked()) throw Error('Waiting for a user decision.')

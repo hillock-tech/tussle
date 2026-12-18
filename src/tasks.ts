@@ -237,7 +237,7 @@ export class Tasks {
     ),
     tool(
       'create_task',
-      'Create a task with ordered completion criteria and optional existing prerequisite task IDs. Claim before starting.',
+      'Create a task for multi-step work in any domain, with concrete ordered completion criteria and optional existing prerequisite task IDs. Claim before starting.',
       z.strictObject({
         description: text,
         criteria: z.array(text).max(12).optional(),
@@ -250,7 +250,7 @@ export class Tasks {
     ),
     tool(
       'update_task',
-      'Owner: progress selects active work. Optional report contains state, checked (all met criterion numbers starting at 1), artifact (kind and short ref). Explain waiting or paused in note. Submit for review. Peer may approve or request_changes with a note. Owner may complete after approval, all criteria and dependencies, with an outcome note.',
+      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact (kind and short ref, never content or private links). Explain waiting or paused in note. Submit for independent review. Peer may approve or request_changes with a note. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
       z.strictObject({ id, action: z.enum(actions), note: text.optional(), report: progress.optional() }),
       (actor, p) => this.update(actor, p.id, p.action, p.note, p.report),
     ),
