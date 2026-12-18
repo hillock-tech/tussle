@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tussle · Claude Code and Codex in one terminal</title>
-<meta name="description" content="Give Claude Code and Codex a shared goal, watch them review each other's work, and settle the calls that need you.">
+<title>Tussle · Claude Code, Codex and Antigravity in one terminal</title>
+<meta name="description" content="Give Claude Code, Codex and Antigravity a shared goal, watch them review each other's work, and settle the calls that need you.">
 <meta property="og:title" content="Tussle">
-<meta property="og:description" content="Claude Code and Codex in one terminal, with a shared task board and peer review.">
+<meta property="og:description" content="Claude Code, Codex and Antigravity in one terminal, with a shared task board and peer review.">
 <meta property="og:image" content="https://hillock-tech.github.io/tussle/media/social.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="media/mark.svg" type="image/svg+xml">
@@ -26,7 +26,7 @@ nav .links a{color:var(--muted);text-decoration:none}
 nav .links a:hover{color:var(--text)}
 .hero{text-align:center;padding:56px 0 32px}
 .hero h1{font-size:clamp(34px,6vw,60px);line-height:1.08;margin:0 0 16px;letter-spacing:-.02em}
-.hero h1 .o{color:var(--orange)} .hero h1 .g{color:var(--green)}
+.hero h1 .o{color:var(--orange)} .hero h1 .g{color:var(--green)} .hero h1 .v{color:var(--violet)}
 .hero p{font-size:clamp(17px,2.2vw,21px);color:var(--muted);max-width:680px;margin:0 auto 28px}
 .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
 .btn{display:inline-block;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600}
@@ -71,28 +71,28 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
   </nav>
 
   <header class="hero">
-    <h1><span class="o">Claude Code</span> and <span class="g">Codex</span><br>in one terminal.</h1>
-    <p>Give them a shared goal. One builds, the other reviews, and you only step in when they disagree.</p>
+    <h1><span class="o">Claude Code</span>, <span class="g">Codex</span> and <span class="v">Antigravity</span><br>in one terminal.</h1>
+    <p>Give them a shared goal. They divide the work, review each other independently, and only ask you when they disagree.</p>
     <div class="cta">
       <a class="btn primary" href="#start">Get started</a>
       <a class="btn ghost" href="https://github.com/hillock-tech/tussle">View on GitHub</a>
     </div>
     <div class="demo">
       <div class="bar"><i style="background:var(--orange)"></i><i style="background:var(--violet)"></i><i style="background:var(--green)"></i></div>
-      <img src="media/tussle.gif" alt="Tussle session: both agents fix keyboard navigation, update the task board and ask the user to settle a review" width="1200" height="780" loading="eager">
+      <img src="media/tussle.gif" alt="Tussle session: Claude Code, Codex and Antigravity fix keyboard navigation, update the task board and ask the user to settle a review" width="1200" height="780" loading="eager">
     </div>
   </header>
 
   <section id="features">
     <h2>A second opinion built into the work</h2>
-    <p class="lead">Tussle runs both agents with their own context, model and plan login, and gives them a shared board, a message channel and a way to ask you.</p>
+    <p class="lead">Tussle runs up to three agents with their own context, model and plan login, and gives them a shared board, a message channel and a way to ask you. Toggle agents on or off in Settings.</p>
     <div class="grid">
-      <div class="card"><div class="k">@both · @claude · @codex</div><h3>One prompt, two agents</h3><p>Send to both or address one. One agent reports back, so you read a single answer.</p></div>
+      <div class="card"><div class="k">@all · @claude · @codex · @agy</div><h3>One prompt, up to three agents</h3><p>Send to all active agents or address one directly. One speaker reports back per round, so you read a single answer.</p></div>
       <div class="card"><div class="k">Ctrl+B</div><h3>A shared task board</h3><p>Every task has one owner, a checklist and an independent reviewer. Done means reviewed and verified.</p></div>
       <div class="card"><div class="k">/preview</div><h3>Separate branches</h3><p>Share one folder by default or use <code>tussle --worktree</code> for separate Git branches. See each diff and whether the branches merge cleanly.</p></div>
       <div class="card"><div class="k">/resolve</div><h3>You settle disagreements</h3><p>After two rounds of requested changes, Tussle stops and puts the decision in front of you.</p></div>
-      <div class="card"><div class="k">/capabilities</div><h3>Shared tools</h3><p>If only one agent has a tool, the other can ask it for a lookup and get the original result back.</p></div>
-      <div class="card"><div class="k">tussle -c</div><h3>Pick up where you left off</h3><p>Reopen both conversations, the board and every decision in the same directory.</p></div>
+      <div class="card"><div class="k">/capabilities</div><h3>Shared tools</h3><p>If only one agent has a tool, the others can ask it for a lookup and get the original result back.</p></div>
+      <div class="card"><div class="k">tussle -c</div><h3>Pick up where you left off</h3><p>Reopen all active conversations, the board and every decision in the same directory.</p></div>
     </div>
   </section>
 
@@ -107,7 +107,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
   <section id="start">
     <h2>Quick start</h2>
-    <p class="lead">You'll need Node.js 22.13+, macOS or Linux, Git, and plan logins for both Claude Code and Codex. API keys aren't supported.</p>
+    <p class="lead">You'll need Node.js 22.13+, macOS or Linux, Git, and plan logins for at least two agents (Claude Code, Codex, and optionally Antigravity CLI with a Google login). API keys aren't supported.</p>
     <div class="steps">
       <div>
         <h3>1. Install</h3>
@@ -116,15 +116,17 @@ cd tussle
 npm ci
 npm run build
 npm link
-tussle profiles  <span class="c"># checks both logins</span></code></pre>
+tussle profiles  <span class="c"># checks logins for Claude, Codex &amp; Antigravity</span></code></pre>
+        <p>Using Antigravity CLI? Install <code>agy</code> and sign in with <code>agy login</code>. Toggle active agents anytime in <code>/settings</code>.</p>
       </div>
       <div>
-        <h3>2. Start a pair</h3>
-        <p>In a trusted project directory with at least one commit, run <code>tussle</code> and give Both a goal and a way to divide it:</p>
+        <h3>2. Start a session</h3>
+        <p>In a trusted project directory, run <code>tussle</code> and give All a goal and a way to divide it:</p>
 <pre><code>Add keyboard navigation to search. Claude, own
 the UI. Codex, test what happens when results
-change. Claim tasks and review each other's work.</code></pre>
-        <p>Press <code>Ctrl+B</code> to watch the board. Run <code>tussle -c</code> later to reopen the pair.</p>
+change. Antigravity, review edge cases. Claim
+tasks and review each other's work.</code></pre>
+        <p>Press <code>Ctrl+B</code> to watch the board. Run <code>tussle -c</code> later to reopen the session.</p>
       </div>
     </div>
     <p><a href="https://github.com/hillock-tech/tussle/blob/main/docs/guide.md">Read the full guide →</a></p>
@@ -133,7 +135,7 @@ change. Claim tasks and review each other's work.</code></pre>
 
 <footer>
   <div class="wrap">
-    <span>Tussle is an independent project. It isn't affiliated with Anthropic or OpenAI.</span>
+    <span>Tussle is an independent project. It isn't affiliated with Anthropic, OpenAI or Google.</span>
     <a href="https://github.com/hillock-tech/tussle">github.com/hillock-tech/tussle</a>
   </div>
 </footer>
