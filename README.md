@@ -162,7 +162,7 @@ Tussle starts Claude through Anthropic’s Agent SDK, Codex through its app serv
 
 ## Troubleshooting
 
-**How do I upgrade?** Run `npm install -g tussle@latest`. If you are upgrading to **0.3.0** (the current npm release), stop Tussle and back up `.tussle/` first because 0.3.0 trims each task to 128 events and 32 reviews. Source builds keep full task history by default, with optional [retention limits](docs/guide.md#directory-sessions) in the next release.
+**How do I upgrade?** Stop Tussle, then run `npm install -g tussle@latest`. Version 0.3.1 and later keep full task history by default, with optional [retention limits](docs/guide.md#directory-sessions). Avoid 0.3.0: it permanently trims each task to its latest 128 events and 32 reviews. Upgrading stops the trimming but can't restore records already removed.
 
 **“needs a verified plan login.”** Run `tussle profiles` to see which agent is missing a login. Sign in with that agent's own CLI, then run `tussle` again. API keys don't count. A session still starts without one agent if two others are signed in.
 
