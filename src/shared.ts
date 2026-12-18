@@ -5,7 +5,7 @@ import { next, others } from './roster.js'
 
 const MAX = 2000
 
-// A shared round snapshots its participants. A steer keeps the same speaker.
+// A shared round snapshots its participants. A steer keeps the same speaker while it answers.
 // Closing or replacing a round releases waiting MCP calls without forwarding stale notes.
 export class SharedReply<Extra extends string = never> {
   speaker: Agent | Extra = agents[0]
@@ -20,7 +20,9 @@ export class SharedReply<Extra extends string = never> {
   private handoffs = new Map<Agent | Extra, { from: Agent | Extra; text: string }>()
   start(tasks: Task[], text: string, participants: readonly (Agent | Extra)[] = agents) {
     const owner = tasks.find((t) => t.owner && participants.includes(t.owner) && text.includes(t.id.slice(0, 8)))?.owner
-    if (!this.active.size || !participants.includes(this.speaker))
+    // A prompt steers the speaker only while it is still answering. Once it has
+    // answered, the next round goes to the next agent even if contributors still work.
+    if (!this.active.has(this.speaker) || !participants.includes(this.speaker))
       this.speaker = owner ?? (this.participants.length ? next(this.speaker, participants) : participants[0])
     this.pause()
     this.participants = [...participants]

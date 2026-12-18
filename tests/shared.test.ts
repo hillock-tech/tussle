@@ -35,6 +35,20 @@ test('rounds collect one note per contributor and hand off independently', async
   }
 })
 
+test('the speaker rotates once it has answered, even while contributors still work', () => {
+  const round = new SharedReply<'antigravity'>()
+  round.start([], 'first', trio)
+  assert.equal(round.speaker, 'claude')
+  round.start([], 'steer while claude answers', trio)
+  assert.equal(round.speaker, 'claude')
+  round.done('claude')
+  round.start([], 'next while contributors work', trio)
+  assert.equal(round.speaker, 'codex')
+  round.done('codex')
+  round.start([], 'again', trio)
+  assert.equal(round.speaker, 'antigravity')
+})
+
 test('a missing note does not strand the speaker, and a steer cancels stale waits', async () => {
   const round = new SharedReply<'antigravity'>()
   round.start([], 'first', trio)
