@@ -27,7 +27,7 @@ Still frames &nbsp; <a href="docs/media/chat.png">Chat</a> · <a href="docs/medi
 
 - **One prompt, two agents.** Send to Both, or address one with `@claude` or `@codex`. One agent reports back, so you read one answer.
 - **A shared task board.** Every task has an owner, a checklist and an independent reviewer. Done means reviewed and verified.
-- **Separate branches.** In a Git repo, each agent works in its own worktree. `/preview` shows each diff and whether the two branches merge cleanly.
+- **Separate branches.** Share one folder by default or use <code>tussle --worktree</code> for separate Git branches. `/preview` shows each diff and whether the branches merge cleanly.
 - **You settle disagreements.** After two rounds of requested changes, Tussle stops and asks you to decide.
 - **Pick up where you left off.** `tussle -c` reopens both conversations, the board and the decisions.
 
@@ -56,7 +56,7 @@ happens when the results change. Claim tasks and review each other’s work.
 Press **Ctrl+B** to watch the board. You can keep typing there. When you come back later, run `tussle -c` in the same directory to reopen both sessions.
 
 > **Before you start**  
-> In a Git repo with a commit, each agent gets a separate branch and worktree starting at HEAD. Uncommitted changes stay in your original checkout. Without a commit, both agents edit the same files. The header shows which mode you're in, and chat warns you when uncommitted changes are left out. Use `/paths` to see exactly where they’re working. `/preview` compares each agent’s branch with where it started, counts untracked files and checks whether the committed branches merge cleanly.
+> Every agent edits your current files, including uncommitted changes. Coordinate who edits each file. To isolate their edits, run `tussle --worktree` in a Git repo with a commit. Each agent gets its own branch starting at HEAD. Use `/paths` to see their directories. Resuming a session preserves its original workspace.
 
 ## One conversation, two contexts
 
@@ -132,9 +132,9 @@ Tussle starts Claude through Anthropic’s Agent SDK and Codex through its app s
 
 **“needs a verified plan login.”** Run `tussle profiles` to see which agent is missing a login. Sign in with that agent's own CLI, then run `tussle` again. API keys don't count.
 
-**Both agents edit the same files.** You're in a shared directory: the folder isn't a Git repo or has no commit yet. Make a first commit, then start a new pair with `tussle --new`. `tussle -c` reopens the old shared pair.
+**The agents edit the same files.** This is the default. Use `tussle -w` for a new pair with separate worktrees. The session picker labels each pair Shared or Worktrees.
 
-**An agent can't see my latest edits.** Worktrees start at your last commit. Commit the changes, then start a new pair. The warning in chat names this case.
+**An agent can't see my latest edits.** Check `/paths`. Separate worktrees start at your last commit. Run `tussle` to start a new pair in the launch checkout.
 
 **Agents stopped talking to each other.** Messaging is paused. Type `/resume`. `/bell` pauses it again.
 

@@ -123,7 +123,7 @@ test('worktrees, resume, queue, private redacted logs and profile change', async
   const store = new Store()
   try {
     const pair = { claude: 'work', codex: 'regular' }
-    const s = store.open(pair, c)
+    const s = store.open(pair, c, 'new', true)
     assert.notEqual(s.paths.claude, s.paths.codex)
     s.save('claude', 'session-a')
     s.record('claude', 'prompt', 'sk-abcdefghijklmn')
@@ -139,7 +139,7 @@ test('worktrees, resume, queue, private redacted logs and profile change', async
     process.chdir('nested')
     const nested = new Store()
     assert.equal(nested.latest(), undefined)
-    const inner = nested.open(pair, c)
+    const inner = nested.open(pair, c, 'new', true)
     assert.notEqual(inner.id, s.id)
     assert(inner.paths.codex.endsWith('/codex/nested'))
     assert.equal(nested.profileRoots[1], store.root)
@@ -182,7 +182,7 @@ test('directory sessions resume without Git and before the first commit', async 
     adjusted.claude.profiles.work.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '258400'
     assert.equal(second.open(pair, adjusted, s.id).ids.codex, 'example')
     adjusted.claude.profiles.work.env.CLAUDE_CONFIG_DIR = '/different'
-    assert.throws(() => second.open(pair, adjusted, s.id), /profiles or workspace mode changed/)
+    assert.throws(() => second.open(pair, adjusted, s.id), /profiles changed/)
     second.db.close()
     process.env.PATH = path
     assert.deepEqual(await localFiles(cwd, () => true), ['example.txt'])
@@ -202,7 +202,18 @@ test('directory sessions resume without Git and before the first commit', async 
       '--allow-empty',
     ])
     const committed = new Store()
-    const next = committed.open(pair, c)
+    const resumed = committed.open(pair, c, s.id)
+    assert.equal(resumed.isolated, false)
+    assert.equal(resumed.ids.codex, 'example')
+    assert.equal(resumed.history()[0].text, 'retained')
+    const fresh = committed.open(pair, c, 'new')
+    assert.equal(fresh.isolated, false)
+    assert.deepEqual(fresh.paths, { claude: cwd, codex: cwd })
+    assert.deepEqual(
+      execFileSync('git', ['worktree', 'list'], { encoding: 'utf8' }).trim().split('\n').length,
+      1,
+    )
+    const next = committed.open(pair, c, 'new', true)
     assert(next.isolated)
     assert.notEqual(next.id, s.id)
     committed.db.close()

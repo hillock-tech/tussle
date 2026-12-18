@@ -3,7 +3,7 @@ import { useTerminalInput, wheelDelta, move as boundary } from './input.js'
 import { useMemo, useRef, useState } from 'react'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { members, type Agent, type Launch, redact } from './profile.js'
+import { agents, members, type Agent, type Config, type Pair, type Launch, redact } from './profile.js'
 import { accent, names } from './settings.js'
 import { type Saved, type Store, sessionName } from './store.js'
 import type { Codex } from './codex.js'
@@ -24,12 +24,14 @@ function when(ms: number) {
 function usage(row: Saved, a: Agent) {
   return a === 'claude' ? row.claudePct : a === 'codex' ? row.codexPct : (row.antigravityPct ?? null)
 }
-export function savedChoices(store: Store, trash = false) {
+export function savedChoices(store: Store, trash = false, config?: Config) {
   const pct = (value: number | null) => (value == null ? '' : ' ' + value + '%')
   return store.list(trash).map((row) => {
     const profiles = JSON.parse(row.profiles)
     return {
       ...row,
+      mode: config ? store.workspace(row, config) : undefined,
+      saved: row,
       profiles,
       title: sessionName(row.name),
       detail: [
@@ -205,6 +207,9 @@ const purple = '#b79aff',
   coral = '#ff9782'
 export function Library({
   store,
+  config,
+  flags,
+  notice = '',
   pick,
   cancel,
   current,
@@ -212,6 +217,9 @@ export function Library({
   onTrashCurrent,
 }: {
   store: Store
+  config: Config
+  flags: Partial<Pair>
+  notice?: string
   pick: (id: string) => string | void
   cancel: () => void
   current?: string
@@ -231,11 +239,15 @@ export function Library({
     query: '',
     mode: 'browse' as 'browse' | 'search' | 'rename' | 'delete',
     draft: '',
-    notice: '',
+    notice,
+    closing: false,
     revision: 0,
     exit: 0,
   }).current
-  const saved = useMemo(() => savedChoices(store, state.trash), [store, state.trash, state.revision])
+  const saved = useMemo(
+    () => savedChoices(store, state.trash, config),
+    [store, config, state.trash, state.revision],
+  )
   function matches() {
     const query = state.query.trim().toLowerCase()
     return query
@@ -248,6 +260,7 @@ export function Library({
   const first = Math.max(0, Math.min(state.index - Math.floor(page / 2), list.length - page))
   const active = item?.id === current && !!current
   function input(key: string, pasted: boolean) {
+    if (state.closing) return
     if (!pasted && state.mode === 'browse' && key.startsWith('/') && key.length > 1) {
       state.mode = 'search'
       key = key.slice(1)
@@ -277,7 +290,11 @@ export function Library({
     if (mode === 'delete') {
       if (key.toLowerCase() === 'n') state.mode = 'browse'
       if (key.toLowerCase() !== 'y' || !selected) return
-      if (selected.id === current) return onTrashCurrent?.()
+      if (selected.id === current) {
+        state.closing = true
+        state.notice = 'Stopping agents and moving session to Trash…'
+        return onTrashCurrent?.()
+      }
       store.trash(selected.id)
       state.notice = 'Moved to Trash. Press T to restore.'
       state.revision++
@@ -357,6 +374,13 @@ export function Library({
       case '\r':
         if (!selected) return
         if (!state.trash) {
+          if (selected.id !== current && !agents.some((a) => flags[a] && flags[a] !== selected.profiles[a])) {
+            const problem = store.resumeProblem(selected.saved, config)
+            if (problem) {
+              state.notice = problem
+              return
+            }
+          }
           state.notice = pick(selected.id) || ''
           return
         }
@@ -442,6 +466,11 @@ export function Library({
                 <Text color={s.id === current ? mint : muted} wrap="truncate">
                   {' '}
                   {s.id === current ? 'Current · ' : ''}
+                  {s.mode === 'shared'
+                    ? 'Shared · '
+                    : s.mode === 'worktrees'
+                      ? 'Worktrees · '
+                      : 'Profile changed · '}
                   {compact || wide
                     ? when(s.updated) + ' · ' + s.prompts + ' prompts · ' + s.tasks + ' tasks'
                     : redact(s.detail)}
@@ -506,7 +535,7 @@ export function Library({
                     : 'N New session')}
       </Text>
       <Text color={muted} wrap="truncate">
-        {hint}
+        {state.closing ? '' : hint}
       </Text>
     </Box>
   )

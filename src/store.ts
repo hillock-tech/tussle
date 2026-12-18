@@ -43,6 +43,14 @@ export type Saved = {
   codexPct: number | null
   antigravityPct?: number | null
 }
+// Older sessions included the compaction preference in the profile fingerprint.
+function fingerprint(pair: Partial<Pair>, c: Settings, mode: 'shared' | 'worktrees', legacy = false) {
+  const chosen = members(pair)
+  const profiles = structuredClone(chosen.map((a) => entry(c, a).profiles[pair[a]!]))
+  if (!legacy && chosen.includes('claude'))
+    delete profiles[chosen.indexOf('claude')].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+  return createHash('sha256').update(mode).update(JSON.stringify(profiles)).digest('hex')
+}
 export function sessionName(name: string) {
   const clean = redact(name)
     .replace(/[\p{C}\s]+/gu, ' ')
@@ -126,44 +134,59 @@ export class Store {
       )
       .run(id, Date.now())
   }
-  open(pair: Partial<Pair>, c: Settings, choice?: string) {
-    const chosen = members(pair)
+  workspace(saved: Saved, c: Settings) {
+    const pair: Pair = JSON.parse(saved.profiles)
+    if (members(pair).some((a) => !Object.hasOwn(entry(c, a).profiles, pair[a]!))) return
+    for (const mode of ['shared', 'worktrees'] as const) {
+      if (
+        saved.fingerprint === fingerprint(pair, c, mode) ||
+        saved.fingerprint === fingerprint(pair, c, mode, true)
+      )
+        return mode
+    }
+  }
+  resumeProblem(saved: Saved, c: Settings) {
+    const mode = this.workspace(saved, c)
+    if (!mode) return 'Saved profiles changed. Restore their settings or press N for a new session.'
+    if (mode === 'worktrees') {
+      if (!this.repo) return 'This session requires its original Git checkout.'
+      for (const agent of members(JSON.parse(saved.profiles))) {
+        if (!existsSync(join(this.dir, 'worktrees', saved.id, agent, '.git')))
+          return 'Missing ' + agent + ' worktree. Restore it or press N for a new session.'
+      }
+    }
+  }
+  open(pair: Partial<Pair>, c: Settings, choice?: string, worktrees = false) {
+    const prev =
+      choice === 'new' ? undefined : choice ? this.list().find((s) => s.id === choice) : this.latest()
+    const profiles = JSON.stringify(pair)
+    const savedPair = prev && JSON.parse(prev.profiles)
+    const expanding = savedPair && !savedPair.antigravity && !!pair.antigravity &&
+      JSON.stringify({ ...savedPair, antigravity: pair.antigravity }) === profiles
+    const mode = prev && (prev.profiles === profiles || expanding) ? this.workspace(prev, c) : undefined
+    const resume = !!prev && !!mode
+    if (choice && choice !== 'new' && !resume)
+      throw Error(
+        'Saved profiles changed or the session is unavailable. Restore the original settings or start a new session.',
+      )
+    if (resume) {
+      const problem = this.resumeProblem(prev, c)
+      if (problem) throw Error(problem)
+    }
+    const isolated = resume ? mode === 'worktrees' : worktrees
     let launchHead: string | undefined
-    if (this.repo) {
+    if (isolated) {
+      if (!this.repo)
+        throw Error('Worktrees require a Git repository. Run tussle without --worktree to use this folder.')
       try {
         launchHead = git(this.root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}')
       } catch (e: any) {
         if (e.status !== 1) throw e
+        throw Error('Worktrees require a commit. Run tussle without --worktree to use this folder.')
       }
     }
-    const isolated = !!launchHead
-    const profilesForPair = chosen.map((a) => entry(c, a).profiles[pair[a]!])
-    const hash = (profiles: typeof profilesForPair) =>
-      createHash('sha256')
-        .update(isolated ? 'worktrees' : 'shared')
-        .update(JSON.stringify(profiles))
-        .digest('hex')
-    // Compaction is a runtime preference. Keep the profile identity and login checks intact.
-    const identity = structuredClone(profilesForPair)
-    if (chosen.includes('claude')) delete identity[chosen.indexOf('claude')].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
-    const fingerprint = hash(identity)
-    const prev = choice ? this.list().find((s) => s.id === choice) : this.latest(),
-      profiles = JSON.stringify(pair)
-    // Validate the saved profile identities before adding a fresh conversation.
-    const savedPair = prev && JSON.parse(prev.profiles)
-    const expanding = !!savedPair && !savedPair.antigravity && !!pair.antigravity &&
-      JSON.stringify({ ...savedPair, antigravity: pair.antigravity }) === profiles
-    const original = expanding ? chosen.filter((a) => a !== 'antigravity') : chosen
-    const resume =
-      !!prev && (prev.profiles === profiles || expanding) &&
-      (prev.fingerprint === hash(original.map((a) => identity[chosen.indexOf(a)])) ||
-        prev.fingerprint === hash(original.map((a) => profilesForPair[chosen.indexOf(a)])))
-    if (choice && choice !== 'new' && !resume)
-      throw Error(
-        'Saved profiles or workspace mode changed. Restore the original settings or start a new session.',
-      )
     const id = resume ? prev.id : randomUUID()
-    const paths = Object.fromEntries(chosen.map((a) => [a, this.root])) as Pair
+    const paths = Object.fromEntries(members(pair).map((a) => [a, this.root])) as Pair
     let workspaceWarning: string | undefined
     let baseCommit = launchHead
     if (launchHead && this.repo) {
@@ -173,14 +196,15 @@ export class Store {
       }
       try {
         if (git(this.root, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'))
-          workspaceWarning = 'Uncommitted changes in the launch checkout are excluded from agent worktrees. Use /paths to see where agents work.'
+          workspaceWarning =
+            'Uncommitted changes in the launch checkout are excluded from agent worktrees. Use /paths to see where agents work.'
       } catch {
         workspaceWarning = 'Could not check the launch checkout. Worktrees exclude uncommitted changes.'
       }
       const trees = privateDir(join(this.dir, 'worktrees'))
       const base = privateDir(join(trees, id))
       const start = relative(this.repo, this.root)
-      for (const a of chosen) {
+      for (const a of members(pair)) {
         const tree = join(base, a)
         if (!resume || (expanding && a === 'antigravity'))
           git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, baseCommit ?? launchHead)
@@ -191,12 +215,15 @@ export class Store {
       if (!resume) this.db.prepare('INSERT INTO workspace_base VALUES(?,?)').run(id, launchHead)
     }
     if (!resume)
-      this.db.prepare('INSERT INTO sessions(id,profiles,fingerprint) VALUES(?,?,?)').run(id, profiles, fingerprint)
+      this.db
+        .prepare('INSERT INTO sessions(id,profiles,fingerprint) VALUES(?,?,?)')
+        .run(id, profiles, fingerprint(pair, c, isolated ? 'worktrees' : 'shared'))
     else if (expanding)
-      this.db.prepare('UPDATE sessions SET profiles=?, fingerprint=? WHERE id=?').run(profiles, fingerprint, id)
+      this.db.prepare('UPDATE sessions SET profiles=?, fingerprint=? WHERE id=?')
+        .run(profiles, fingerprint(pair, c, mode), id)
     this.touch(id)
     const ids: Partial<Pair> = resume
-      ? Object.fromEntries(chosen.map((a) => [a, prev[a] || undefined]))
+      ? Object.fromEntries(members(pair).map((a) => [a, prev[a] || undefined]))
       : {}
     const log = join(privateDir(join(this.dir, 'logs')), id + '.jsonl')
     rejectLink(log)

@@ -21,6 +21,12 @@ async function frame(expected: string) {
     await wait(40)
     screen = tmux('capture-pane', '-p')
     // A capture can land between Ink clearing the old frame and painting the footer.
+    // The board and agents views have no message box, only the board footer.
+    const board = screen.match(/^ I message /gm)?.length ?? 0
+    if (screen.includes(expected) && board && !screen.includes('│ ❯ ')) {
+      assert.equal(board, 1, screen)
+      return screen
+    }
     if (screen.includes(expected) && screen.includes('│ ❯ ')) {
       assert.equal(screen.match(/^│ ❯ /gm)?.length, 1, screen)
       assert.equal(
@@ -59,7 +65,7 @@ try {
   }
   writeFileSync(
     root + '/.config/tussle/config.json',
-    JSON.stringify({ claude: profile('CLAUDE_CONFIG_DIR'), codex: profile('CODEX_HOME'), repos: {} }),
+    JSON.stringify({ claude: profile('CLAUDE_CONFIG_DIR'), codex: profile('CODEX_HOME'), repos: {}, off: ['antigravity'] }),
   )
   const launch = (...args: string[]) =>
     tmux(
@@ -114,7 +120,7 @@ try {
       }
       assert.fail('Missing ' + part)
     }
-    await untilVisible(args.length ? 'TUSSLE / Sessions' : 'Message both agents')
+    await untilVisible(args.length ? 'TUSSLE / Sessions' : 'Message all agents')
     await wait(200)
     keys('C-c', 'C-c')
     await untilVisible('after-tussle')
@@ -136,7 +142,7 @@ try {
   await restoreShell()
   await restoreShell('--resume')
   launch()
-  assert.match(await frame('Message both agents'), /Peers live/)
+  assert.match(await frame('Message all agents'), /Peers live/)
   await frame('AUTO ON')
   async function sessions(busy = false, left = false) {
     if (left) keys('Left')
@@ -153,7 +159,7 @@ try {
       assert.match(tmux('capture-pane', '-p'), /Agents are busy/)
     }
     keys('Escape')
-    await frame('Message both agents')
+    await frame('Message all agents')
   }
   await sessions(false, true)
   for (const [width, height] of [
@@ -172,7 +178,7 @@ try {
     keys('BSpace')
     await frame('❯ /resum▏')
     keys('C-u')
-    await frame('❯ ▏Message both agents')
+    await frame('❯ ▏Message all agents')
     keys('abcdef', 'BSpace', 'BSpace', 'Left', 'Left', 'Delete')
     await frame('❯ ab▏d')
     keys('C-u', '/resum', 'Right')
@@ -182,15 +188,16 @@ try {
     keys('C-u', '@', 'Down', 'Tab')
     await frame('❯ @codex ▏')
     keys('C-u')
-    await frame('Message both agents')
+    await frame('Message all agents')
   }
   await sessions()
   keys('unfinished', 'C-b')
-  assert.match(await frame('SUBAGENTS'), /unfinished▏/)
+  // The board has no message box. The draft waits in chat.
+  assert.doesNotMatch(await frame('SUBAGENTS'), /unfinished▏/)
   keys('C-b')
   assert.match(await frame('What are we working on?'), /unfinished▏/)
   keys('C-c')
-  assert.doesNotMatch(await frame('Message both agents'), /Ctrl\+C again/)
+  assert.doesNotMatch(await frame('Message all agents'), /Ctrl\+C again/)
   keys('4')
   await frame('No shared tasks yet')
   keys('/agents', 'Enter')
@@ -198,22 +205,21 @@ try {
   keys('/chat', 'Enter')
   await frame('What are we working on?')
   keys('C-b')
-  await frame('Esc cards')
-  keys('boardtest', 'BSpace')
-  assert.match(await frame('boardtes▏'), /BOARD/)
-  keys('Escape')
   await frame('I message')
-  keys('i')
-  await frame('boardtes▏')
+  // Typing a command on the board returns to chat with it in the draft.
+  keys('/')
+  assert.doesNotMatch(await frame('❯ /▏'), /BOARD/)
   keys('C-c')
-  assert.doesNotMatch(await frame('Message both agents'), /Ctrl\+C again/)
+  assert.doesNotMatch(await frame('Message all agents'), /Ctrl\+C again/)
   keys('status update?', 'Enter')
   const joint = await frame('Joint answer delivered')
   assert.doesNotMatch(joint, /private test note|other private note/)
   keys('C-b')
+  await frame('I message')
+  keys('C-b')
   assert.match(await frame('Joint answer delivered'), /╰──/)
   keys('ping', 'Enter')
-  await frame('@you → @both')
+  await frame('@you → @all')
   const spinning = await frame('working 0:')
   const glyph = (s: string) => s.match(/([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]) working /)?.[1]
   assert(glyph(spinning))
@@ -242,7 +248,7 @@ try {
   tmux('paste-buffer', '-p')
   await frame('↵ send /quit▏')
   keys('C-u')
-  await frame('Message both agents')
+  await frame('Message all agents')
   keys('halfway', 'Left', 'Up')
   await frame('❯ pong▏')
   keys('Up')
@@ -255,7 +261,7 @@ try {
   tmux('send-keys', '-N', '1000', 'BSpace')
   await frame('❯ draft▏')
   keys('C-u')
-  await frame('Message both agents')
+  await frame('Message all agents')
   // Exercise the alternate screen with the same SGR reports a terminal sends.
   const wheel = (direction: 'up' | 'down', count = 1) =>
     tmux('send-keys', '-l', ('\x1b[<' + (direction === 'up' ? 64 : 65) + ';15;10M').repeat(count))
@@ -372,7 +378,7 @@ try {
   keys('/rename', 'Space', 'Saved', 'Enter')
   await frame('Renamed to Saved')
   keys('/new', 'Enter')
-  assert.match(await frame('Message both agents'), /AUTO OFF/)
+  assert.match(await frame('Message all agents'), /AUTO OFF/)
   await wait(600)
   keys('/sessions', 'Enter')
   await wait(250)
@@ -381,7 +387,7 @@ try {
   await wait(120)
   assert.match(tmux('capture-pane', '-p'), /❯ Saved/)
   keys('Enter')
-  await frame('Message both agents')
+  await frame('Message all agents')
   await frame('accept')
   keys('PPage')
   await frame('row-199')
@@ -484,7 +490,7 @@ try {
     }
     await frame('Decision · @you')
     await frame((owner === 'claude' ? 'Claude' : 'Codex') + ' received decision')
-    assert.match(await frame('@tussle → @both'), /Peers live/)
+    assert.match(await frame('@tussle → @all'), /Peers live/)
     assert.equal(tasks.list().at(-1)?.status, choice === 'Approve' ? 'approved' : 'changes')
     if (choice === 'Custom') assert.equal(tasks.list().at(-1)?.note, 'Add regression coverage')
     keys('C-c', 'C-c')
@@ -492,11 +498,12 @@ try {
   }
   db.close()
   launch('-c')
-  await frame('Message both agents')
+  await frame('Message all agents')
   keys('/settings', 'Enter')
   await wait(240)
   assert.match(tmux('capture-pane', '-p'), /TUSSLE \/ Settings/)
-  keys('Enter', 'C-u', 'Nova', 'Enter', 'Down', 'Right', 'Down', 'Down', 'Down', 'Down', 'Enter')
+  // Each agent has name, color and on/off rows, then activity style, Save and Reset.
+  keys('Enter', 'C-u', 'Nova', 'Enter', 'Down', 'Right', ...Array(9).fill('Down'), 'Enter')
   await frame('Nova')
   keys('@nov', 'Tab')
   await frame('@Nova ▏')
@@ -509,7 +516,7 @@ try {
   keys('C-c', 'C-c')
   await wait(850)
   launch('-c', '--no-auto')
-  await frame('Message both agents')
+  await frame('Message all agents')
   await wait(450)
   keys('@ NOVA auto-search', 'Enter')
   for (let tries = 0; tries < 40 && !approval().includes('mcp__fixture__search'); tries++) await wait(50)
@@ -546,7 +553,7 @@ try {
   await wait(1600)
   assert.throws(() => process.kill(-pid, 0), { code: 'ESRCH' })
   launch('-c')
-  await frame('Message both agents')
+  await frame('Message all agents')
   await wait(500)
   const picker = async (pattern: RegExp) => {
     let screen = ''
@@ -569,11 +576,12 @@ try {
   keys('Escape')
   await wait(110)
   keys('d')
-  await picker(/Stop both agents/)
+  await picker(/Stop all agents/)
   keys('n')
   await picker(/D Delete/)
   keys('d')
-  await picker(/Stop both agents/)
+  await picker(/Stop all agents/)
+  tmux('pipe-pane', 'cat > "' + root + '/switch-screen"')
   keys('y')
   const after = await picker(/TUSSLE \/ Sessions(?![\s\S]*CURRENT SESSION)/)
   assert.doesNotMatch(after, /❯ Saved/)
@@ -584,10 +592,56 @@ try {
   keys('t')
   await picker(/❯ Saved/)
   keys('Enter')
-  await frame('Message both agents')
+  await frame('Message all agents')
+  tmux('pipe-pane')
+  await wait(100)
+  const transition = readFileSync(root + '/switch-screen', 'utf8')
+  assert(transition.length > 100, 'Missing terminal capture')
+  assert(!transition.includes('\x1b[?1049l'), 'Session switch exposed the shell')
+  assert(!transition.includes('\x1b[?1049h'), 'Session switch re-entered the alternate screen')
   keys('C-c', 'C-c')
   await wait(850)
   assert.throws(() => tmux('list-panes'))
+  // A conversation started before git init must stay in the launch directory.
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'commit.gpgSign=false', ...args],
+      { cwd: root, encoding: 'utf8' },
+    )
+  git('init', '-q')
+  git('commit', '--allow-empty', '-qm', 'base')
+  launch('-c')
+  assert.match(await frame('Shared directory'), /Saved/)
+  keys('C-c', 'C-c')
+  await wait(900)
+  launch()
+  await frame('Shared directory')
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 1)
+  keys('C-c', 'C-c')
+  await wait(900)
+  launch('--worktree')
+  await frame('Separate worktrees')
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 3)
+  keys('C-c', 'C-c')
+  await wait(900)
+  launch('-c')
+  await frame('Separate worktrees')
+  keys('C-c', 'C-c')
+  await wait(900)
+  const database = new DatabaseSync(root + '/.tussle/tussle.db')
+  database.exec(
+    "UPDATE sessions SET fingerprint='changed' WHERE id=(SELECT id FROM session_info ORDER BY updated DESC LIMIT 1)",
+  )
+  database.close()
+  launch('-c')
+  await picker(/Saved profiles changed/)
+  keys('Enter')
+  await picker(/Saved profiles changed/)
+  keys('Down', 'Enter')
+  await frame('Shared directory')
+  keys('C-c', 'C-c')
+  await wait(900)
   console.log('Composer checks passed')
 } finally {
   try {

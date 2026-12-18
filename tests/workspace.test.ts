@@ -26,7 +26,8 @@ test('workspace mode, excluded launch edits and previews across resume', async (
   t.after(() => store.db.close())
   const pair = { claude: 'work', codex: 'work' }
   const profile = { default: 'work', profiles: { work: { binary: 'unused', args: [], env: {} } } }
-  const open = (id = 'new') => store.open(pair, { claude: profile, codex: profile, repos: {} }, id)
+  const config = { claude: profile, codex: profile, repos: {} }
+  const open = (id = 'new', worktrees = false) => store.open(pair, config, id, worktrees)
   const shared = open()
   assert.equal(shared.isolated, false)
   assert.equal(shared.workspaceWarning, undefined)
@@ -34,7 +35,9 @@ test('workspace mode, excluded launch edits and previews across resume', async (
   writeFileSync(join(root, 'file'), 'base\n')
   git(root, 'add', 'file')
   git(root, 'commit', '-qm', 'base')
-  const session = open()
+  assert.equal(open(shared.id).isolated, false)
+  assert.equal(open().isolated, false)
+  const session = open('new', true)
   assert.equal(session.isolated, true)
   assert.equal(session.workspaceWarning, undefined)
   writeFileSync(join(root, 'file'), 'launch only\n')

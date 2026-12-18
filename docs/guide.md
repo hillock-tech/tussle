@@ -152,10 +152,10 @@ Context meters estimate window usage from Claude’s context summary and Codex�
 
 Tussle stores its database in `.tussle/tussle.db` and private append-only JSONL logs in `.tussle/logs/` under the directory where you launch it. Run `tussle -c` in the same directory to resume. Subdirectories have independent histories. The folder contains its own Git ignore rules. Older sessions under the Git common directory remain untouched and are not imported.
 
-- **Without Git or before the first commit**, both agents use the launch directory directly. They can overwrite each other's changes.
-- **With a committed Git repository**, each agent works on a separate branch under `.tussle/worktrees/<session>/<agent>/`, starting in the corresponding subdirectory. Worktrees start at committed HEAD and exclude uncommitted changes. Switching between shared and isolated modes starts a new session pair.
+- **Shared directory** is the default, including inside Git repositories. Every agent sees the same files, and they can overwrite each other’s changes.
+- **Separate worktrees** are optional. Start a new pair with `tussle --worktree` (also `-w` or `--worktrees`) in a Git repository with a commit. Each agent gets a separate branch under `.tussle/worktrees/<session>/<agent>/`, starting in the corresponding subdirectory. Worktrees start at committed HEAD and exclude uncommitted changes.
 
-The header shows **Shared directory** or **Separate worktrees**. If your launch checkout has uncommitted or untracked changes when you open a pair, chat shows a warning that the agents can't see them. Commit first if the agents need those changes.
+The header and session picker show the workspace mode. Resume keeps the original directories, even if the first commit happened later. If the saved profiles changed or a worktree is missing, the picker explains the problem and lets you choose another session. Tussle leaves the original worktrees intact.
 
 Use `/preview` to compare each worktree with its starting commit. It counts untracked files without displaying their contents. For tracked files it shows a summary and up to 60 lines of committed and pending changes.
 

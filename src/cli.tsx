@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { render } from 'ink'
+import { render, type Instance } from 'ink'
 import { parseArgs } from 'node:util'
 import { createInterface } from 'node:readline/promises'
 import {
@@ -42,6 +42,8 @@ async function main() {
   const { values, positionals } = parseArgs({
     options: {
       new: { type: 'boolean' },
+      worktree: { type: 'boolean', short: 'w' },
+      worktrees: { type: 'boolean' },
       auto: { type: 'boolean' },
       'no-auto': { type: 'boolean' },
       continue: { type: 'boolean', short: 'c' },
@@ -57,7 +59,7 @@ async function main() {
   applyAppearance(c.appearance)
   if (values.help) {
     console.log(
-      'tussle [--new | -c | --resume] [--auto | --no-auto] [--claude NAME] [--codex NAME] [--antigravity NAME]\ntussle profiles [add]\nAntigravity joins when agy is installed and signed in.\nAuto starts on for every agent and peer turn. Use --no-auto for manual approvals.',
+      'tussle [--new | -c | --resume] [--worktree] [--auto | --no-auto] [--claude NAME] [--codex NAME] [--antigravity NAME]\ntussle profiles [add]\nNew sessions share the launch directory. Use --worktree for separate Git branches. Resume keeps the saved workspace.\nAntigravity joins when agy is installed and signed in.\nAuto starts on for every agent and peer turn. Use --no-auto for manual approvals.',
     )
     return
   }
@@ -81,42 +83,56 @@ async function main() {
   if (positionals.length) throw Error('Unknown command. Run tussle --help.')
   if (values.auto && values['no-auto']) throw Error('Choose either --auto or --no-auto.')
   if (!process.stdin.isTTY) throw Error('Open tussle in an interactive terminal.')
-  const store = new Store()
   if ([values.new, values.continue, values.resume].filter(Boolean).length > 1)
     throw Error('Choose only one of --new, -c or --resume.')
+  const store = new Store()
+  // Switching sessions changes the view, never the terminal's screen buffer.
+  const app = render(null, terminalOptions)
   try {
     let choice: string | undefined = 'new'
-    if (values.continue) choice = store.latest()?.id || 'new'
+    let notice = ''
+    if (values.continue) {
+      const saved = store.latest()
+      if (saved) {
+        const pair = JSON.parse(saved.profiles)
+        if (!members(pair).some((a) => values[a] && values[a] !== pair[a]))
+          notice = store.resumeProblem(saved, c) ?? ''
+        choice = notice ? 'picker' : saved.id
+      }
+    }
     const permissions = { auto: !values['no-auto'] }
     if (values.resume) choice = 'picker'
     while (choice) {
       if (choice !== 'picker') {
-        choice = await run(store, c, values, choice, permissions)
+        choice = await run(app, store, c, values, choice, permissions)
+        if (choice === 'picker') notice = 'Moved to Trash. Press T to restore.'
         continue
       }
-      choice = undefined
-      const picker = render(
+      const selection = Promise.withResolvers<string>()
+      app.rerender(
         <Library
+          key="library"
           store={store}
-          pick={(id) => {
-            choice = id
-            picker.unmount()
-          }}
-          cancel={() => picker.unmount()}
+          config={c}
+          flags={values}
+          notice={notice}
+          pick={selection.resolve}
+          cancel={app.unmount}
         />,
-        terminalOptions,
       )
-      await picker.waitUntilExit()
-      picker.cleanup()
+      notice = ''
+      choice = await Promise.race([selection.promise, app.waitUntilExit().then(() => undefined)])
     }
   } finally {
+    app.cleanup()
     store.db.close()
   }
 }
 async function run(
+  app: Instance,
   store: Store,
   c: Config,
-  flags: Partial<Pair>,
+  flags: Partial<Pair> & { worktree?: boolean; worktrees?: boolean },
   choice: string,
   permissions: { auto: boolean },
 ): Promise<string | undefined> {
@@ -127,6 +143,9 @@ async function run(
   const { pair, overrides } = select(c, store.profileRoots, { ...prior, ...flags }, undefined, candidates)
   if (prior && members(prior).some((a) => prior[a] !== pair[a])) choice = 'new'
   if (overrides.length) {
+    // Release the previous view's raw input listener before readline takes over.
+    app.rerender(null)
+    await app.waitUntilRenderFlush()
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
       if (
@@ -152,7 +171,7 @@ async function run(
   if (missing.length && (members(pair).length < minimum || (prior && members(prior).some((a) => !pair[a]))))
     throw Error(missing[0])
   enlist(members(pair))
-  const session = store.open(pair, c, choice)
+  const session = store.open(pair, c, choice, flags.worktree || flags.worktrees)
   const room = new Room(session, pair, login)
   room.auto = permissions.auto
   for (const m of missing)
@@ -163,6 +182,7 @@ async function run(
   }
   for (const a of agents) room.bots[a] = create(a)
   const channel = await collaborate(room, store.db)
+  const switchView = Promise.withResolvers<string>()
   let next: string | undefined,
     leaving = false,
     pending: Adapter | undefined
@@ -170,24 +190,25 @@ async function run(
     leaving = true
     app.unmount()
   }
-  const app = render(<Screen room={room} quit={quit} />, terminalOptions)
+  app.rerender(<Screen key={session.id} room={room} quit={quit} />)
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
   for (const sig of signals) process.once(sig, quit)
   const back = () => {
-    if (!leaving) app.rerender(<Screen room={room} quit={quit} />)
+    if (!leaving) app.rerender(<Screen key={session.id} room={room} quit={quit} />)
   }
   const report = (e: unknown) => {
     room.add('Error', String(e))
     back()
   }
   const change = (id: string) => {
+    if (leaving) return
     if (id === session.id) {
       room.session.name = store.list().find((s) => s.id === id)!.name
       back()
       return
     }
-    next = id
-    quit()
+    leaving = true
+    switchView.resolve(id)
   }
   async function replace(a: Agent, id?: string) {
     const old = room.bots[a]
@@ -238,6 +259,8 @@ async function run(
       app.rerender(
         <Library
           store={store}
+          config={c}
+          flags={flags}
           current={session.id}
           onTrashCurrent={() => change('picker')}
           pick={(id) => {
@@ -319,11 +342,10 @@ async function run(
         void bot.stop()
       })
     }
-    await app.waitUntilExit()
+    next = await Promise.race([switchView.promise, app.waitUntilExit().then(() => undefined)])
   } finally {
     leaving = true
     for (const sig of signals) process.off(sig, quit)
-    app.cleanup()
     room.collaboration?.cancel()
     room.shared.pause()
     channel.pause()
