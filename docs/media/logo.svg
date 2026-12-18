@@ -2,7 +2,8 @@
   <title>Tussle</title>
   <rect width="384" height="96" rx="20" fill="#101521"/>
   <path fill="#ff996e" d="M12 18h27l16 16-23 23-11-11 12-12H12z"/>
-  <path fill="#51dcb6" d="M47 18h37v16L54 64v16H37V60l26-26z"/>
+  <path fill="#51dcb6" d="M46 18h38v16L61 57 50 46l12-12z"/>
+  <path fill="#b79aff" d="M46 51l8 8v21H37V60z"/>
   <g fill="#faf8f2" transform="translate(108 16)">
     <path d="M0 2h52v14H34v46H18V16H0z"/>
     <path d="M49 18h15v25q0 8 7 8t8-9V18h15v44H80v-5q-5 7-15 6-16 0-16-19z"/>

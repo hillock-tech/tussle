@@ -2,5 +2,6 @@
   <title>Tussle</title>
   <rect width="96" height="96" rx="20" fill="#101521"/>
   <path fill="#ff996e" d="M12 18h27l16 16-23 23-11-11 12-12H12z"/>
-  <path fill="#51dcb6" d="M47 18h37v16L54 64v16H37V60l26-26z"/>
+  <path fill="#51dcb6" d="M46 18h38v16L61 57 50 46l12-12z"/>
+  <path fill="#b79aff" d="M46 51l8 8v21H37V60z"/>
 </svg>
