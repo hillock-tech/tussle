@@ -28,14 +28,13 @@ async function frame(expected: string) {
       return screen
     }
     if (screen.includes(expected) && screen.includes('│ ❯ ')) {
-      assert.equal(screen.match(/^│ ❯ /gm)?.length, 1, screen)
-      assert.equal(
-        screen.match(
-          /^(?: ↑↓ select| ↵ older| ↵ send| ↑↓ history| ↑↓ scroll| Ctrl\+B chat| Ctrl\+G latest)/gm,
-        )?.length,
-        1,
-        screen,
+      const inputs = screen.match(/^│ ❯ /gm)
+      const footers = screen.match(
+        /^(?: ↑↓ select| ↵ older| ↵ send| ↑↓ history| ↑↓ scroll| Ctrl\+B chat| Ctrl\+G latest)/gm,
       )
+      if (!inputs || !footers) continue
+      assert.equal(inputs.length, 1, screen)
+      assert.equal(footers.length, 1, screen)
       return screen
     }
   }
