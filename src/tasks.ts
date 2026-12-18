@@ -29,7 +29,7 @@ export type Task = {
   id: string
   owner: Agent | null
   description: string
-  status: 'open' | 'claimed' | 'review' | 'changes' | 'blocked' | 'approved' | 'complete'
+  status: 'open' | 'claimed' | 'review' | 'changes' | 'blocked' | 'approved' | 'complete' | 'recorded'
   details?: Details
   updated?: number
   rounds: number
@@ -95,22 +95,24 @@ export class Tasks {
 
   // Recording observed activity is passive, even while a decision blocks agent actions.
   // Recheck the link under the write lock in case another session view resumed first.
-  recordActivity(group: string) {
+  recordActivity(group: string, title: string, existing?: string) {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const row = this.db
         .prepare('SELECT agent,task,last,time FROM work_activity WHERE session=? AND id=?')
         .get(this.session, group)
       if (!row) throw Error('Unknown activity group.')
-      const id = row.task ? String(row.task) : randomUUID()
-      if (!row.task) {
+      const id = row.task ? String(row.task) : existing ?? randomUUID()
+      if (!row.task && !existing) {
         this.db.prepare('INSERT INTO tasks(id,session,owner,description,status) VALUES(?,?,?,?,?)')
-          .run(id, this.session, row.agent, 'Activity · ' + row.last, 'claimed')
+          .run(id, this.session, row.agent, title, 'claimed')
         this.db.prepare('INSERT INTO task_details VALUES(?,?)')
           .run(id, JSON.stringify({ ...empty(), automatic: true }))
         this.db.prepare(`INSERT INTO task_events(task,actor,action,note,rounds,time)
           VALUES(?,?,'record','Automatically recorded activity',0,datetime(? / 1000,'unixepoch'))`)
           .run(id, row.agent, row.time)
+      }
+      if (!row.task) {
         this.db.prepare('UPDATE work_activity SET task=? WHERE session=? AND id=?')
           .run(id, this.session, group)
       }
@@ -120,6 +122,15 @@ export class Tasks {
       this.db.exec('ROLLBACK')
       throw e
     }
+  }
+
+  // End a passive recording without granting approval or satisfying dependencies.
+  // An owner who reported progress or submitted it has taken over the card.
+  finishRecording(id: string) {
+    return this.db.prepare(`UPDATE tasks SET status='recorded'
+      WHERE session=? AND id=? AND status='claimed' AND EXISTS (
+        SELECT 1 FROM task_details WHERE task=? AND json_extract(data,'$.automatic')=1)`)
+      .run(this.session, id, id).changes > 0
   }
 
   // Serialize the transition and its audit event across processes sharing a session.

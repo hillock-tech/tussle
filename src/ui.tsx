@@ -123,6 +123,7 @@ export class Room {
   focus: Focus = 'both'
   view: 'chat' | 'comms' | 'board' | 'agents' = 'chat'
   collaboration?: {
+    begin?: (agents: Agent[], text: string) => void
     observe?: (a: Agent, kind: string, data: unknown) => void
     resetReminders?: () => void
     status: (a: Agent) => void
@@ -323,6 +324,7 @@ export class Room {
     this.collaboration?.resetReminders?.()
     const ready = targets.filter((a) => !['offline', 'starting'].includes(this.status[a]))
     const broadcast = ready.length >= 2
+    this.collaboration?.begin?.(ready, continuation || text)
     if (broadcast) {
       this.shared.start(this.tasks, text, ready)
       this.session.record(this.shared.speaker, continuation ? 'continuation' : 'both', continuation || text)

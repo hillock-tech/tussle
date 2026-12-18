@@ -22,7 +22,7 @@ const blue = '#64b5ff',
 const tint = accent
 const columns = ['OPEN', 'IN PROGRESS', 'REVIEW', 'APPROVED', 'DONE']
 const colors = [grey, blue, purple, '#ffcf70', green]
-const lane = { open: 0, claimed: 1, changes: 1, blocked: 2, review: 2, approved: 3, complete: 4 }
+const lane = { open: 0, claimed: 1, changes: 1, blocked: 2, review: 2, approved: 3, complete: 4, recorded: 4 }
 const clean = (s: string) =>
   redact(s)
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
@@ -57,7 +57,7 @@ export class BoardNav {
     this.scroll = 0
     const first =
       room.tasks.find((t) => t.status === 'blocked') ||
-      room.tasks.find((t) => t.status !== 'complete') ||
+      room.tasks.find((t) => lane[t.status] !== 4) ||
       room.tasks[0]
     this.column = first ? lane[first.status] : 0
     this.id = first?.id || ''
@@ -346,7 +346,8 @@ export function Kanban({
   const selected = nav.selected(room.tasks)
   const col = selected ? lane[selected.status] : nav.column
   const done = room.tasks.filter((t) => t.status === 'complete').length
-  const bar = room.tasks.length ? Math.round((12 * done) / room.tasks.length) : 0
+  const total = room.tasks.filter((t) => t.status !== 'recorded').length
+  const bar = total ? Math.round((12 * done) / total) : 0
   const attention = room.work ? insights(room.tasks, room.work).length : 0
   const { n, first, w } = layout(width, col, nav.first)
   nav.first = first
@@ -372,7 +373,7 @@ export function Kanban({
     return (
       <Box height={rows} flexDirection="column">
         <Text wrap="truncate">
-          BOARD {done}/{room.tasks.length}
+          BOARD {done}/{total}
           {attention ? ' · U ' + attention + ' ' : ' '}
           {agents.map((a) => (
             <Text key={a} color={tint[a]}>
@@ -435,7 +436,7 @@ export function Kanban({
             </Text>
             <Box flexShrink={0}>
               <Text color={green}>
-                {done}/{room.tasks.length} done {width >= 52 ? '━'.repeat(bar) + '─'.repeat(12 - bar) : ''}
+              {done}/{total} done {width >= 52 ? '━'.repeat(bar) + '─'.repeat(12 - bar) : ''}
               </Text>
             </Box>
           </Box>

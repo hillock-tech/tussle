@@ -4,6 +4,7 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { agents, type Agent, type Pair, redact } from './profile.js'
 import { next } from './roster.js'
+import { metadata } from './messaging.js'
 import { unfinished, type Task, type Tasks } from './tasks.js'
 
 export type ActivityRecord = {
@@ -65,6 +66,7 @@ function activity(kind: string, data: unknown) {
   return /^[\w.:-]{1,100}$/.test(name) ? redact(name) : 'Tool'
 }
 export class Work {
+  private turns = new Map<Agent, { title: string; card?: string }>()
   active: Partial<Pair> = {}
   private group: Partial<Pair> = {}
   private tasks?: Tasks
@@ -84,7 +86,44 @@ export class Work {
   }
   autoTrack(tasks: Tasks) {
     this.tasks = tasks
-    for (const row of this.untracked().reverse()) row.task = tasks.recordActivity(row.id)
+    // Legacy groups lack a prompt ID. Keep their evidence together per agent.
+    const legacy: Partial<Pair> = {}
+    for (const row of this.untracked().reverse()) {
+      row.task = tasks.recordActivity(row.id, 'Earlier activity', legacy[row.agent])
+      legacy[row.agent] = row.task
+    }
+    for (const t of tasks.list())
+      if (t.details?.automatic && t.status === 'claimed') tasks.finishRecording(t.id)
+  }
+  begin(participants: Agent[], text: string) {
+    const turn = { title: 'Session activity' }
+    try {
+      turn.title = metadata(text.split(/\r?\n/)[0]).slice(0, 90)
+    } catch {
+      // Never copy code or credentials into a shared title.
+    }
+    let changed = false
+    for (const a of participants) {
+      if (this.release(a)) changed = true
+      this.turns.set(a, turn)
+    }
+    return changed
+  }
+  takeover(task: Task) {
+    if (task.details?.automatic) return
+    for (const [a, turn] of this.turns) {
+      if (turn.card !== task.id) continue
+      this.turns.delete(a)
+      if (this.active[a] === task.id && a !== task.owner) this.focus(a)
+    }
+  }
+  private release(a: Agent) {
+    const turn = this.turns.get(a)
+    this.turns.delete(a)
+    if (!turn?.card) return false
+    if (this.active[a] === turn.card) this.focus(a)
+    if ([...this.turns.values()].includes(turn)) return false
+    return this.tasks?.finishRecording(turn.card) ?? false
   }
   focus(a: Agent, id?: string) {
     if (this.active[a] !== id) delete this.group[a]
@@ -93,6 +132,7 @@ export class Work {
   idle(a: Agent) {
     this.focus(a)
     delete this.group[a]
+    return this.release(a)
   }
   observe(a: Agent, kind: string, data: unknown) {
     const last = activity(kind, data)
@@ -110,7 +150,10 @@ export class Work {
       .prepare('INSERT OR REPLACE INTO work_activity VALUES(?,?,?,?,?,?,?)')
       .run(r.id, this.session, a, r.task, r.count, last, r.time)
     if (!r.task && this.tasks) {
-      r.task = this.tasks.recordActivity(r.id)
+      const turn = this.turns.get(a) ?? { title: 'Background activity' }
+      this.turns.set(a, turn)
+      r.task = this.tasks.recordActivity(r.id, turn.title, turn.card)
+      turn.card = r.task
       this.active[a] = r.task
     }
     return r
@@ -164,6 +207,7 @@ export class Work {
 }
 
 export function phase(t: Task, tasks: Task[], work?: Work) {
+  if (t.status === 'recorded') return 'Recorded'
   if (t.status === 'complete') return 'Complete'
   if (t.status === 'blocked') return 'Blocked'
   if (t.status === 'review') return 'Review'
@@ -173,7 +217,7 @@ export function phase(t: Task, tasks: Task[], work?: Work) {
   if (t.status === 'open') return 'Open'
   if (t.status === 'changes')
     return work?.active[t.owner!] === t.id || t.details?.revising ? 'Revising' : 'Revise'
-  if (t.details?.automatic && work?.active[t.owner!] !== t.id) return 'Recorded'
+  if (t.details?.automatic) return 'Working'
   return work && work.active[t.owner!] !== t.id ? 'Idle' : 'Working'
 }
 export const linkable = (tasks: Task[], agent: Agent) =>

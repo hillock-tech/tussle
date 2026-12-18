@@ -12,7 +12,7 @@ const colors = {
   done: '#77daa6',
   warn: '#ffbf69',
 }
-const order: Task['status'][] = ['blocked', 'changes', 'review', 'claimed', 'open', 'approved', 'complete']
+const order: Task['status'][] = ['blocked', 'changes', 'review', 'claimed', 'open', 'approved', 'complete', 'recorded']
 const plain = (s: string) =>
   redact(s)
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
@@ -55,7 +55,8 @@ export function board(room: Room, width: number) {
   }
   if (room.view === 'agents') delegates()
   const count = (s: Task['status']) => tasks.filter((t) => t.status === s).length
-  const bar = tasks.length ? Math.round((done / tasks.length) * 10) : 0
+  const total = tasks.filter((t) => t.status !== 'recorded').length
+  const bar = total ? Math.round((done / total) * 10) : 0
   section(
     'WORK   ' +
       '━'.repeat(bar) +
@@ -63,7 +64,7 @@ export function board(room: Room, width: number) {
       '   ' +
       done +
       '/' +
-      tasks.length +
+      total +
       ' done' +
       (width >= 60 ? '   ·   ' + count('review') + ' in review   ·   ' + count('blocked') + ' blocked' : ''),
   )

@@ -134,6 +134,7 @@ export async function collaborate(
       refresh()
       if (name !== 'update_task' && name !== 'claim_task') return
       const t = result as Task
+      work.takeover(t)
       if (
         actor === t.owner &&
         ['claimed', 'changes', 'approved'].includes(t.status) &&
@@ -328,6 +329,9 @@ export async function collaborate(
   if (pending) decide(pending)
   else recover()
   room.collaboration = {
+    begin: (participants, text) => {
+      if (work.begin(participants, text)) refresh()
+    },
     observe: (a, kind, data) => {
       if (kind === 'denial') {
         cancelReminders()
@@ -343,7 +347,7 @@ export async function collaborate(
     },
     status: (a) => {
       if (room.status[a] !== 'working') {
-        work.idle(a)
+        if (work.idle(a)) refresh()
         room.reminding.delete(a)
       }
       if (waiting) queueMicrotask(deliver)
