@@ -263,10 +263,11 @@ async function run(
       if (room.status[a] === 'working') await bot.interrupt().catch(() => {})
       for (const q of room.queue) if (q.agent === a) q.resolve(false)
       room.queue = room.queue.filter((q) => q.agent !== a)
+      const before = [...agents]
       enlist(agents.filter((x) => x !== a))
       await bot.stop()
       room.events(a).show('status', 'offline')
-      const moved = room.collaboration?.release?.(a) ?? []
+      const moved = room.collaboration?.release?.(a, before) ?? []
       room.add('Session · @' + a, 'Turned off.' + (moved.length ? ' ' + moved.length + ' of its tasks moved on the board.' : ''))
     }
     for (const a of returning) {

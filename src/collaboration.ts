@@ -360,11 +360,18 @@ export async function collaborate(
       waiting = undefined
     },
     paused: () => channel.paused,
-    // Call after the agent leaves the active set. Its cards and reminders move to active agents.
-    release: (a) => {
+    // Call after the agent leaves the active set, with the set it left. Its cards move to
+    // active agents, and reviews it held wake their new reviewer even if its own reminder already fired.
+    release: (a, before) => {
       const moved = tasks.release(a, agents)
       refresh()
-      for (const t of room.tasks) if (due.get(t.id)?.agent === a || moved.some((m) => m.id === t.id)) queue(t)
+      for (const t of room.tasks)
+        if (
+          due.get(t.id)?.agent === a ||
+          moved.some((m) => m.id === t.id) ||
+          (t.status === 'review' && t.owner && before.includes(t.owner) && next(t.owner, before) === a)
+        )
+          queue(t)
       schedule()
       return moved
     },

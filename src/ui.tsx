@@ -131,7 +131,7 @@ export class Room {
     status: (a: Agent) => void
     cancel: () => void
     paused: () => boolean
-    release?: (a: Agent) => Task[]
+    release?: (a: Agent, before: readonly Agent[]) => Task[]
     command: (line: string) => boolean
   }
   update = () => {}

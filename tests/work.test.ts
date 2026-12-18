@@ -8,7 +8,7 @@ import { Tasks } from '../src/tasks.js'
 import { Work, files, phase, insights } from '../src/work.js'
 import { Room } from '../src/ui.js'
 import { collaborate } from '../src/collaboration.js'
-import { agents, type Agent } from '../src/profile.js'
+import { agents, enlist, type Agent } from '../src/profile.js'
 import type { Adapter } from '../src/agent.js'
 import { createElement } from 'react'
 import { renderToString } from 'ink'
@@ -301,6 +301,54 @@ test('idle review reminder is targeted, bounded and cancelled by pause and inter
     room.collaboration!.cancel()
     t.mock.timers.tick(15000)
     assert.equal(prompts.length, 2)
+  } finally {
+    t.mock.timers.reset()
+    await server.stop()
+  }
+})
+
+test('turning a reviewer off wakes the next reviewer even after its own reminder fired', async (t) => {
+  enlist(['claude', 'codex', 'antigravity'])
+  t.after(() => enlist(['claude', 'codex']))
+  const { db, room } = fixture(t)
+  const prompts: string[] = []
+  for (const a of agents) {
+    room.status[a] = 'idle'
+    room.bots[a] = {
+      discardPeers: () => 0,
+      send: async (text: string) => {
+        prompts.push(a + ' ' + text)
+      },
+    } as unknown as Adapter
+  }
+  const server = await collaborate(room, db)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const call = async (a: Agent, name: string, args: object) => {
+      const { url, token } = server.connections[a]
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      })
+      const { result } = (await res.json()) as any
+      assert(!result.isError, result.content[0].text)
+      return JSON.parse(result.content[0].text)
+    }
+    const { id } = await call('claude', 'create_task', { description: 'Ship toggles' })
+    await call('claude', 'claim_task', { id })
+    await call('claude', 'update_task', { id, action: 'submit' })
+    t.mock.timers.tick(15000)
+    assert.match(prompts.at(-1)!, /^codex .*Review pending/)
+    const before = [...agents]
+    enlist(['claude', 'antigravity'])
+    room.collaboration!.release!('codex', before)
+    t.mock.timers.tick(15000)
+    assert.match(prompts.at(-1)!, /^antigravity .*Review pending/)
   } finally {
     t.mock.timers.reset()
     await server.stop()
