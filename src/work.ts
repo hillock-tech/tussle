@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { agents, type Agent, type Pair, redact } from './profile.js'
+import { next } from './roster.js'
 import { unfinished, type Task } from './tasks.js'
 
 export type ActivityRecord = {
@@ -170,7 +171,7 @@ export function insights(tasks: Task[], work: Work, now = Date.now()) {
   const items: { agent: Agent; task?: string; reason: string }[] = []
   for (const t of tasks) {
     if (!t.owner || ['complete', 'blocked'].includes(t.status)) continue
-    const agent = t.status === 'review' ? (t.owner === 'claude' ? 'codex' : 'claude') : t.owner
+    const agent = t.status === 'review' ? next(t.owner, agents) : t.owner
     const add = (reason: string) => items.push({ agent, task: t.id, reason })
     const d = t.details
     const last = Math.max(t.updated ?? 0, work.summary(t).latest?.time ?? 0)

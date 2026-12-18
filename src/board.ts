@@ -2,6 +2,7 @@ import { phase } from './work.js'
 import { accent, handle, displayLabel } from './settings.js'
 import wrap from 'wrap-ansi'
 import { agents, redact, type Agent } from './profile.js'
+import { next } from './roster.js'
 import type { Room } from './ui.js'
 import type { Task } from './tasks.js'
 
@@ -65,7 +66,7 @@ export function board(room: Room, width: number) {
   for (const state of order) {
     for (const t of tasks.filter((t) => t.status === state)) {
       const owner = t.owner ? '@' + handle(t.owner) : 'Unassigned'
-      const reviewer = state === 'review' ? ' → @' + (t.owner === 'claude' ? 'codex' : 'claude') : ''
+      const reviewer = state === 'review' ? ' → @' + next(t.owner ?? agents[0], agents) : ''
       const color =
         state === 'complete'
           ? colors.done

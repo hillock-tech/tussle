@@ -6,6 +6,7 @@ import { effortLabel } from './agent.js'
 import { Box, Text } from 'ink'
 import wrap from 'wrap-ansi'
 import { agents, redact, type Agent } from './profile.js'
+import { next } from './roster.js'
 import type { Room } from './ui.js'
 import type { Task } from './tasks.js'
 import { wheelDelta } from './input.js'
@@ -26,7 +27,6 @@ const clean = (s: string) =>
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
     .trim()
 const clock = (time: string) => new Date(time).toTimeString().slice(0, 5)
-const peer = (a: Agent) => (a === 'claude' ? 'codex' : 'claude')
 const number = (room: Room, t: Task) => '#' + String(room.tasks.indexOf(t) + 1).padStart(2, '0')
 const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex) → @(claude|codex)$/.test(r.label))
 type Panel = 'activity' | 'task' | 'agents' | 'feed' | 'decisions'
@@ -100,7 +100,7 @@ export class BoardNav {
       this.agent = undefined
       this.scroll = 0
     } else if (key === '\t' || key === '\x1b[Z' || key === 'a' || (this.panel === 'agents' && horizontal)) {
-      this.agent = this.agent ? peer(this.agent) : 'claude'
+      this.agent = this.agent ? next(this.agent, agents) : agents[0]
       this.panel = 'agents'
       this.scroll = 0
     } else if (key === 'd' || key === 'm' || key === 'u') {
@@ -492,7 +492,7 @@ export function Kanban({
                     const status = phase(t, room.tasks, room.work)
                     const badge =
                       t.status === 'review' && t.owner
-                        ? (w >= 27 ? owner + ' → @' : '→ @') + handle(peer(t.owner))
+                        ? (w >= 27 ? owner + ' → @' : '→ @') + handle(next(t.owner, agents))
                         : ['Open', 'Working', 'Approved', 'Complete'].includes(status)
                           ? owner
                           : status + ' ' + owner

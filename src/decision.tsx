@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink'
 import type { Task } from './tasks.js'
-import { redact } from './profile.js'
+import { agents, redact } from './profile.js'
+import { next, title } from './roster.js'
 
 const choices = ['approve', 'revise', 'custom'] as const
 type Choice = (typeof choices)[number]
@@ -12,7 +13,8 @@ export function buttonRows(width: number) {
 }
 
 function buttons(task: Task, width: number) {
-  const [owner, reviewer] = task.owner === 'codex' ? ['Codex', 'Claude'] : ['Claude', 'Codex']
+  const o = task.owner ?? agents[0]
+  const [owner, reviewer] = [title(o), title(next(o, agents))]
   const stacked = buttonRows(width) > 1
   const labels =
     width >= 110
@@ -57,7 +59,7 @@ export function Decision({
   proposal?: string
 }) {
   const lines = height - buttonRows(width)
-  const reviewer = task.owner === 'claude' ? 'codex' : 'claude'
+  const reviewer = next(task.owner ?? agents[0], agents)
   return (
     <Box height={height} flexDirection="column" flexShrink={0}>
       <Text backgroundColor="#ff5687" color="#170d22" bold wrap="truncate">
