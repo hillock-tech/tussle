@@ -1,0 +1,5 @@
+tussle [--new | -c | --resume] [--worktree] [--auto | --no-auto] [--claude NAME] [--codex NAME] [--antigravity NAME]
+tussle profiles [add]
+New sessions share the launch directory. Use --worktree for separate Git branches. Resume keeps the saved workspace.
+Antigravity joins when agy is installed and signed in.
+Auto starts on for every agent and peer turn. Use --no-auto for manual approvals.

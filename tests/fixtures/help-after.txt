@@ -1,0 +1,49 @@
+Tussle — run coding agents together in one terminal
+
+Usage
+  tussle [options]
+  tussle profiles [add]
+
+Quick start
+  tussle                    Start fresh in this folder with Auto on.
+  tussle -c                 Continue here or start fresh if no session exists.
+  tussle --resume           Choose a saved session.
+  tussle -w --no-auto       Use separate worktrees and review requests.
+
+Approvals (choose one)
+  --auto                    Auto-approve eligible actions on user and peer turns
+                            (default).
+  --no-auto                 Start with Auto off. Review requests that reach
+                            Tussle.
+  Native provider rules still apply. Some actions may run without a prompt. In
+  chat, /auto off disables Auto until you turn it on or quit.
+
+Sessions (choose one)
+  --new                     Start fresh (default).
+  -c, --continue            Continue the latest session in this folder.
+  --resume                  Open the session picker.
+  Resume keeps the saved workspace and profiles. Selecting a different profile
+  for a saved agent starts a new session.
+
+Workspace
+  Agents share this folder by default, including uncommitted files.
+  -w, --worktree            Give each agent a Git worktree at HEAD. Requires a
+                            commit and excludes uncommitted changes. Alias
+                            --worktrees.
+
+Agents and profiles
+  Claude Code and Codex participate by default. Antigravity joins when enabled,
+  installed (agy) and signed in. At least two enabled agents must be signed in.
+  tussle profiles           Check binaries, versions and sign-in.
+  tussle profiles add       Create a profile interactively.
+  --claude NAME             Select a Claude Code configuration.
+  --codex NAME              Select a Codex configuration.
+  --antigravity NAME        Select an Antigravity configuration.
+  New sessions use the flag, then repo setting, then default in
+  ~/.config/tussle/config.json. Confirm repo overrides when prompted.
+  Try tussle --codex studio with a profile named studio.
+
+Help
+  -h, --help                Show this help and exit.
+  tussle profiles --help    Learn how to check sign-in and add profiles.
+  /help                     List commands inside a running session.

@@ -46,6 +46,8 @@ tussle profiles
 
 Run `tussle` in a trusted project directory. Auto approvals are on by default. Use `tussle --no-auto` to review requests manually. To upgrade later, run `npm install -g tussle@latest`.
 
+In your shell, run `tussle --help` (or `tussle -h`) for launch options, `tussle profiles --help` for sign-in checks and `tussle profiles add --help` for setup. In chat, type `/help` for session commands.
+
 Try giving **All** a specific goal and a way to divide it.
 
 ```text

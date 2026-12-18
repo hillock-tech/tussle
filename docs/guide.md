@@ -41,12 +41,16 @@ For a new session, flags such as `tussle --claude work --codex regular --antigra
 
 To adjust Claude’s context budget, set `"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "258400"` in that profile’s `env` and restart Tussle. Changing just this setting preserves session compatibility. Claude reserves some of that window and can compact earlier. Codex reports its own effective window independently.
 
+## Shell help
+
+Run `tussle -h` or `tussle --help` for launch options, `tussle profiles --help` for sign-in checks and `tussle profiles add --help` for manual or alias setup. These work offline even with a broken config. Inside Tussle, use `/help` for chat commands. In chat, `/resume` resumes peer messages. Use `/sessions` for the session picker.
+
 ## Sessions
 
 Tussle keeps each session in its own SQLite database and resumes each agent by native session ID. A Tussle conversation can appear in the Codex app or CLI session list when both use the same profile. To keep those lists separate, use a dedicated Tussle profile with its own `CODEX_HOME` and sign in through Codex there. Moving a session to Trash in Tussle leaves native threads intact.
 
-- `tussle` or `tussle --new` starts fresh. `tussle -c` continues the most recent session with the same agents it had. Resuming a session saved before Antigravity existed adds Antigravity if it's installed, signed in and not turned off. `tussle --resume` opens the picker.
-- Auto starts on for new and resumed sessions. Use `tussle --no-auto` or `tussle -c --no-auto` for manual approvals. Your `/auto on` or `/auto off` choice stays in effect across session switches, links and resets until you quit.
+- `tussle` or `tussle --new` starts fresh. Choose only one of `--new`, `-c` (also `--continue`) and `--resume`. `tussle -c` continues the most recent session here or starts fresh if none exists. Resuming a session saved before Antigravity existed adds Antigravity if it's installed, signed in and not turned off. `tussle --resume` opens the picker.
+- Auto starts on for new and resumed sessions. Choose either `--auto` (default) or `--no-auto`. Try `tussle -w --no-auto` to review requests in separate worktrees. Native provider rules still apply and some actions may run without prompting. Your `/auto on` or `/auto off` choice stays in effect across session switches, links and resets until you quit.
 - `/sessions` lists the sessions saved in this folder, including the current one. Each row shows every member's profile. You can browse while agents work and switch when they finish. Use ↑↓, the wheel or a click to select a row. Enter opens it. Press / to search by name, last prompt, profile or ID. Enter applies the filter and Esc clears it. N creates a new session, R renames and D moves the selected session to Trash after confirmation. For the current session, Y stops every agent before returning to the picker. Completed changes stay on disk. Tab or T switches between Sessions and Trash. Enter in Trash restores a session. Trash keeps native sessions, worktrees, logs, shared artifacts and local history.
 - `/new` starts a new session and `/rename Fix login` names the current one. Switch while every agent is idle.
 - `/reset claude`, `/reset codex` or `/reset antigravity` replaces only that agent’s context. The local transcript and files stay in place.

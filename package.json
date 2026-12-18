@@ -38,7 +38,7 @@
     "check:codex": "tsx checks/codex.ts",
     "build": "tsc && chmod +x dist/cli.js",
     "dev": "tsx src/cli.tsx",
-    "test": "npm run typecheck && tsx --test tests/*.test.ts",
+    "test": "npm run typecheck && npm run build && tsx --test tests/*.test.ts",
     "prepack": "npm run build",
     "check:live": "tsx checks/live.ts",
     "check:peers": "tsx checks/peers.ts",

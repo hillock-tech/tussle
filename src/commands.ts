@@ -40,6 +40,7 @@ export function commandNames(addressed = false) {
 }
 
 export const helpText = [
+  'Use these commands in chat. For launch options, run tussle --help in your shell.',
   'Tab cycles recipients. @ overrides once. All agents work and one reports back. Type / to browse, ↑↓ to select and Tab to complete.',
   'Use !command in the launch directory. Esc stops it. ↑↓ recall chat messages. ← on empty input picks a session pair.',
   'Scroll with the wheel or PgUp/PgDn. Ctrl+T jumps to the top, Ctrl+G to the latest reply. Ctrl+F finds text. Enter finds older matches, ↓ newer, Esc closes. Drag to copy or click [Copy].',
