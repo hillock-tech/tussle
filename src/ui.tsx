@@ -4,6 +4,7 @@ import { commandNames, helpText } from './commands.js'
 import { Settings, SettingsMenu, names, address, handle, displayLabel } from './settings.js'
 import { Participants, accent } from './participants.js'
 import { Decision, decisionHit, buttonRows, type Press } from './decision.js'
+import { approvalContext, present, presentRow } from './presentation.js'
 import { Activity } from './activity.js'
 import { SharedReply } from './shared.js'
 import { BoardNav, Kanban } from './kanban.js'
@@ -84,7 +85,7 @@ export function completions(draft: string, focus: Focus, bots: Partial<Record<Ag
     : []
   return [...new Set(choices)].filter((s) => s.startsWith(token) && s !== token).map((s) => prefix + s)
 }
-type Row = { label: string; text: string; time: string }
+type Row = { label: string; text: string; time: string; literal?: boolean }
 type Approval = { agent: Agent; from?: Agent; text: string; resolve: (yes: boolean) => void }
 export function route(line: string, focus: Focus) {
   const match = address(line)
@@ -144,8 +145,9 @@ export class Room {
     if (session.workspaceWarning) this.add('Warning', session.workspaceWarning)
     this.usage = session.usage || {}
   }
-  add(label: string, text: string) {
-    const row = { label, text, time: new Date().toISOString() }
+  add(label: string, text: string, format?: 'literal') {
+    const row: Row = { label, text, time: new Date().toISOString() }
+    if (format === 'literal') row.literal = true
     this.rows.push(row)
     this.update()
     return row
@@ -199,7 +201,7 @@ export class Room {
           reminder ? 'tussle' : from,
         )
       },
-      show: (kind, text) => {
+      show: (kind, text, format) => {
         if (kind === 'delta' && this.shared.isContributor(a)) return
         if (kind === 'delta') {
           // A silent reminder can finish with an empty message. Wait for visible
@@ -233,7 +235,7 @@ export class Room {
           } else if (kind === 'diff' && a === 'codex') {
             if (this.codexDiff) this.codexDiff.text = text
             else this.codexDiff = this.add('@codex diff', text)
-          } else this.add('@' + a + ' ' + kind, text)
+          } else this.add('@' + a + ' ' + kind, text, format)
         }
         this.update()
       },
@@ -380,10 +382,11 @@ type Line = {
   rail?: string
 }
 let cached = new WeakMap<Row, { width: number; text: string; label: string; lines: Line[] }>()
-function message(row: Row, width: number, compact = false) {
+function message(row: Row, width: number, tasks: Room['tasks'], compact = false) {
   const key = compact ? -width : width
+  const rendered = presentRow(row, tasks)
   const hit = cached.get(row)
-  if (hit?.text === row.text && hit.width === key && hit.label === row.label) return hit.lines
+  if (hit?.text === rendered && hit.width === key && hit.label === row.label) return hit.lines
   if (compact && row.label.endsWith(' diff')) {
     const { summary, preview } = compactDiff(clean(redact(row.text)))
     const color = row.label.startsWith('@claude') ? accent.claude : accent.codex
@@ -411,7 +414,7 @@ function message(row: Row, width: number, compact = false) {
           : label.startsWith('@tussle')
             ? accent.tussle
             : accent.both
-  const text = clean(redact(row.text).replaceAll('\r\n', '\n')).replaceAll('\t', '    ')
+  const text = clean(redact(rendered).replaceAll('\r\n', '\n')).replaceAll('\t', '    ')
   const reply = /^@(claude|codex|antigravity) → @you$/.test(label)
   const body = reply ? markdown(text, width - 2, compact) : text
   const lines: Line[] = [
@@ -444,7 +447,7 @@ function message(row: Row, width: number, compact = false) {
   }
   if (label.includes(' → @') && color)
     lines.push({ text: '', endRail: color, copyRow: row, anchor: { row, position } })
-  cached.set(row, { width: key, label: row.label, text: row.text, lines })
+  cached.set(row, { width: key, label: row.label, text: rendered, lines })
   return lines
 }
 function Welcome({ height, focus }: { height: number; focus: Focus }) {
@@ -673,6 +676,7 @@ export function Screen({
   const chatHeight = buttonRow - top - decisionHeight
   const height = Math.max(1, chatHeight - 2)
   const detail = ask ? wrapLines(ask.text, width - 4) : []
+  const context = ask ? approvalContext(ask.text, room.tasks) : ''
   const overhead = 6 + (ask?.from ? 1 : 0)
   const approvalHeight = Math.max(1, Math.min(detail.length, rows - top - overhead))
   const previewHeight = rows - top - overhead - approvalHeight
@@ -698,7 +702,7 @@ export function Screen({
         tools.set(agent, group)
         transcript.push(line)
       }
-      const name = clean(redact(r.text))
+      const name = clean(redact(presentRow(r, room.tasks)))
         .replace(/\s+/g, ' ')
         .replace(/^mcp__.*__/, '')
         .replace(/^\S*\/(?:ba|z)?sh -[a-z]+ ['"]?/, '')
@@ -710,7 +714,7 @@ export function Screen({
     tools.clear()
     if (transcript.length && !transcript.at(-1)?.endRail)
       transcript.push({ text: '', anchor: { row: r, position: -2 } })
-    const lines = message(r, width - 4, !find && !room.expandedDiffs)
+    const lines = message(r, width - 4, room.tasks, !find && !room.expandedDiffs)
     for (const line of lines) transcript.push(line)
   }
   // Stay on the same message as either agent streams, including updates above this viewport.
@@ -1068,10 +1072,10 @@ export function Screen({
   if (state.settings && !ask) return <Settings menu={state.settings} width={width} rows={rows} />
   const decision = dispute && (
     <Decision
-      task={dispute}
+      task={{ ...dispute, description: present(dispute.description, room.tasks), note: present(dispute.note, room.tasks) }}
       width={width}
       height={decisionHeight}
-      proposal={room.taskHistory(dispute.id).findLast((e) => e.action === 'submit')?.note}
+      proposal={present(room.taskHistory(dispute.id).findLast((e) => e.action === 'submit')?.note ?? '', room.tasks)}
     />
   )
   const composer = (
@@ -1264,6 +1268,7 @@ export function Screen({
           <Box flexDirection="column" borderStyle="single" paddingX={1} height={approvalHeight + overhead}>
             <Text bold wrap="truncate">
               Approval for {ask.agent} ({room.pair[ask.agent]}) · {room.queue.length} pending
+              {context ? ' · ' + context : ''}
             </Text>
             {ask.from && (
               <Text bold wrap="truncate">

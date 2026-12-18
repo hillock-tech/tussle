@@ -335,7 +335,7 @@ export class Codex extends Base {
       } else if (!['userMessage', 'agentMessage', 'reasoning'].includes(i.type)) {
         log(begin ? 'tool' : 'tool result', i)
         if (begin && !['subAgentActivity', 'collabAgentToolCall'].includes(i.type))
-          show('tool', i.command || i.type)
+          show('tool', i.command || i.type, i.command ? 'literal' : undefined)
       }
     }
   }

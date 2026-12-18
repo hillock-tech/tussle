@@ -178,7 +178,8 @@ export class Antigravity extends Base {
         break
       case 'tool_call':
         this.log('tool', u)
-        show('tool', heading(u, this.events.taskLabel) || u.title || u.kind || 'tool')
+        show('tool', heading(u, this.events.taskLabel) || u.title || u.kind || 'tool',
+          u.name === 'run_command' || (u.kind === 'execute' && u.name !== 'call_mcp_tool') ? 'literal' : undefined)
         break
       case 'tool_call_update':
         if (u.status === 'completed' || u.status === 'failed') this.log('tool result', u)

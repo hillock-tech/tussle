@@ -11,6 +11,7 @@ import type { Room } from './ui.js'
 import type { Task } from './tasks.js'
 import { wheelDelta } from './input.js'
 import { peerMessages } from './board.js'
+import { present, presentPeer, presentRow } from './presentation.js'
 
 const blue = '#64b5ff',
   purple = '#be9bff',
@@ -144,27 +145,27 @@ function details(room: Room, nav: BoardNav, width: number) {
         '↳ ' + (w.name || w.id.slice(0, 8)) + ' · ' + w.status + (w.detail ? ' · ' + w.detail : ''),
         w.status === 'failed' ? red : tint[a],
       )
-      if (w.task) add(w.task)
+      if (w.task) add(present(w.task, room.tasks))
     }
     if (!room.workers[a].size) add('No subagents this run.', grey)
     add('ASSIGNED WORK', purple)
     for (const t of room.tasks.filter((t) => t.owner === a))
-      add(number(room, t) + '  ' + t.status + ' · ' + t.description)
+      add(number(room, t) + '  ' + t.status + ' · ' + present(t.description, room.tasks))
     add('RECENT ACTIVITY', purple)
     for (const r of room.rows
       .filter((r) => r.label === '@' + a + ' tool' || r.label === '@' + a + ' error')
       .slice(-10)
       .reverse())
-      add(clock(r.time) + '  ' + r.text)
+      add(clock(r.time) + '  ' + presentRow(r, room.tasks))
   } else if (nav.panel === 'activity') {
     add('NEEDS ATTENTION', purple)
     const items = room.work ? insights(room.tasks, room.work) : []
     for (const i of items)
-      add('@' + handle(i.agent) + ' · ' + (i.task ? i.task.slice(0, 8) + ' · ' : '') + i.reason)
+      add('@' + handle(i.agent) + ' · ' + (i.task ? present(i.task, room.tasks) + ' · ' : '') + i.reason)
     if (!items.length) add('No pending reminders.', grey)
     add('AUTOMATIC CARDS', purple)
     for (const t of room.tasks.filter((t) => t.details?.automatic))
-      add(number(room, t) + ' · @' + handle(t.owner!) + ' · ' + t.description)
+      add(number(room, t) + ' · @' + handle(t.owner!) + ' · ' + present(t.description, room.tasks))
     if (room.work?.untracked().length) {
       add('UNTRACKED ACTIVITY', purple)
       add('Use /track ACTIVITY TASK or /track ACTIVITY dismiss.', grey)
@@ -178,15 +179,15 @@ function details(room: Room, nav: BoardNav, width: number) {
     }
   } else if (nav.panel === 'decisions') {
     add('DECISIONS', purple)
-    for (const d of room.decisions.slice().reverse()) add(d)
+    for (const d of room.decisions.slice().reverse()) add(present(d, room.tasks))
     if (!room.decisions.length) add('No decisions yet.', grey)
   } else {
     const related = peerMessages(room).filter(
       (r) => !task || r.text.toLowerCase().includes(task.id.slice(0, 8).toLowerCase()),
     )
     if (task) {
-      add(number(room, task) + '  ' + task.description, purple)
-      add(task.id + ' · ' + task.status + ' · ' + (task.owner ? '@' + handle(task.owner) : 'Unassigned'))
+      add(number(room, task) + '  ' + present(task.description, room.tasks), purple)
+      add(task.id.slice(0, 8) + ' · ' + task.status + ' · ' + (task.owner ? '@' + handle(task.owner) : 'Unassigned'))
       if (task.status === 'blocked') add('/resolve ' + task.id.slice(0, 8) + ' approve|revise', red)
       const d = task.details
       if (d) {
@@ -196,20 +197,18 @@ function details(room: Room, nav: BoardNav, width: number) {
             (task.updated ? ' · ' + new Date(task.updated).toLocaleString() : ''),
           purple,
         )
-        if (task.note) add(task.note, grey)
+        if (task.note) add(present(task.note, room.tasks), grey)
         for (const [i, c] of d.criteria.entries())
-          add((d.checked.includes(i + 1) ? '✓ ' : '○ ') + (i + 1) + ' ' + c)
+          add((d.checked.includes(i + 1) ? '✓ ' : '○ ') + (i + 1) + ' ' + present(c, room.tasks))
         if (!d.criteria.length) add('No explicit completion criteria.', grey)
         for (const item of d.artifacts) add(item.kind + ' · ' + item.ref)
         for (const id of d.dependencies) {
           const dep = room.tasks.find((t) => t.id === id)
           add(
             'Depends on ' +
-              id.slice(0, 8) +
+              present(id, room.tasks) +
               ' · ' +
-              (dep?.status ?? 'missing') +
-              ' · ' +
-              (dep?.description ?? ''),
+              (dep?.status ?? 'missing'),
           )
         }
       }
@@ -247,9 +246,9 @@ function details(room: Room, nav: BoardNav, width: number) {
             e.actor +
             '  ' +
             e.action.replaceAll('_', ' ') +
-            (e.note ? ' · ' + e.note : ''),
+            (e.note ? ' · ' + present(e.note, room.tasks) : ''),
         )
-      if (!events.length) add(task.note || 'No review events yet.', grey)
+      if (!events.length) add(present(task.note, room.tasks) || 'No review events yet.', grey)
       const commits = new Set(
         related.flatMap((r) =>
           r.text.split(' · ').filter((v) => /^[a-f0-9]{7,64}$/i.test(v) && !task.id.startsWith(v)),
@@ -261,7 +260,7 @@ function details(room: Room, nav: BoardNav, width: number) {
       }
     }
     add(task ? 'RELATED MESSAGES' : 'LIVE COLLABORATION', purple)
-    for (const r of related.reverse()) add(clock(r.time) + '  ' + r.label + '  ' + r.text)
+    for (const r of related.reverse()) add(clock(r.time) + '  ' + r.label + '  ' + presentPeer(r.text, room.tasks))
     if (!related.length) add('No messages yet.', grey)
   }
   return lines
@@ -513,7 +512,7 @@ export function Kanban({
                           {index === 4 ? '✓ ' : active ? '› ' : ''}
                           {number(room, t)} <Participants text={badge} />
                         </Text>
-                        {wrap(clean(t.description), w - 4, { hard: true })
+                        {wrap(clean(present(t.description, room.tasks)), w - 4, { hard: true })
                           .split('\n')
                           .slice(0, meta ? 1 : cardHeight - 3)
                           .map((line, i) => (
@@ -561,7 +560,7 @@ export function Kanban({
                 recent.map((r, i) => (
                   <Text key={i} wrap="truncate">
                     <Text color={grey}>{clock(r.time)} </Text>
-                    <Participants text={r.label} /> {clean(r.text)}
+                    <Participants text={r.label} /> {clean(presentPeer(r.text, room.tasks))}
                   </Text>
                 ))
               ))}

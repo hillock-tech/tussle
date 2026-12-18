@@ -1,4 +1,5 @@
 import { phase } from './work.js'
+import { present, presentPeer } from './presentation.js'
 import { accent, handle, displayLabel } from './settings.js'
 import wrap from 'wrap-ansi'
 import { agents, redact, type Agent } from './profile.js'
@@ -83,19 +84,17 @@ export function board(room: Room, width: number) {
               ? accent[t.owner]
               : colors.muted
       add(
-        t.id.slice(0, 8) +
-          '  ' +
-          phase(t, tasks, room.work) +
+        phase(t, tasks, room.work) +
           '  ·  ' +
           owner +
           reviewer +
           '  ·  ' +
-          t.description,
+          present(t.description, tasks),
         color,
       )
-      for (const c of t.details?.criteria ?? []) add('  · ' + c, colors.muted)
+      for (const c of t.details?.criteria ?? []) add('  · ' + present(c, tasks), colors.muted)
       for (const a of t.details?.artifacts ?? []) add('  · ' + a.kind + ' ' + a.ref, colors.muted)
-      if (t.note) add('└ ' + t.note, colors.muted)
+      if (t.note) add('└ ' + present(t.note, tasks), colors.muted)
       if (state === 'blocked') add('/resolve ' + t.id.slice(0, 8) + ' approve|revise', colors.warn)
     }
   }
@@ -104,10 +103,10 @@ export function board(room: Room, width: number) {
   section('PEER MESSAGES   ' + (room.collaboration?.paused() ? 'paused' : 'live'))
   if (!handoffs.length) add('No messages exchanged yet.', colors.muted)
   for (const r of handoffs)
-    add(displayLabel(r.label) + '  ·  ' + r.text, accent[r.label.split(' ')[0].slice(1) as Agent])
+    add(displayLabel(r.label) + '  ·  ' + presentPeer(r.text, tasks), accent[r.label.split(' ')[0].slice(1) as Agent])
   if (room.decisions.length) {
     section('RECENT DECISIONS')
-    for (const decision of room.decisions.slice(-3).reverse()) add(decision)
+    for (const decision of room.decisions.slice(-3).reverse()) add(present(decision, tasks))
   }
   return rows
 }
