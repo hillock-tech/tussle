@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import { createElement } from 'react'
 import { render } from 'ink'
@@ -38,24 +39,25 @@ test('board wheel and page keys reach overflowing cards without losing a draft',
   })
   t.after(() => app.unmount())
   await app.waitUntilRenderFlush()
-  const send = async (input: string) => {
+  const send = async (input: string, expected: RegExp) => {
+    frame = ''
     stdin.emit('data', input)
-    await app.waitUntilRenderFlush()
+    // Ink can flush an intermediate frame before the last key in a burst
+    // has rendered. Wait for the requested card, not just any paint.
+    const deadline = Date.now() + 3000
+    while (!expected.test(frame) && Date.now() < deadline) await delay(10)
+    assert.match(frame, expected)
   }
-  await send('unfinished draft')
+  await send('unfinished draft', /unfinished draft/)
   assert.match(frame, /Ticket 00/)
   assert.doesNotMatch(frame, /Ticket 11/)
   // With only three columns visible, scrolling the rightmost one must not
   // recenter it and put a different column under the pointer on the next tick.
-  await send('\x1b[<65;68;14M'.repeat(15))
-  assert.match(frame, /Ticket 11/)
+  await send('\x1b[<65;68;14M'.repeat(15), /Ticket 11/)
   assert.doesNotMatch(frame, /Ticket 00/)
-  await send('\x1b[5~'.repeat(12))
-  assert.match(frame, /Ticket 00/)
-  await send('\x1b[6~'.repeat(12))
-  assert.match(frame, /Ticket 11/)
-  await send('\x1b[<64;68;14M'.repeat(15))
-  assert.match(frame, /Ticket 00/)
+  await send('\x1b[5~'.repeat(12), /Ticket 00/)
+  await send('\x1b[6~'.repeat(12), /Ticket 11/)
+  await send('\x1b[<64;68;14M'.repeat(15), /Ticket 00/)
   assert.match(frame, /unfinished draft/)
   assert.equal(room.nav.typing, true)
 })
