@@ -33,20 +33,20 @@ Still frames &nbsp; <a href="docs/media/chat.png">Chat</a> · <a href="docs/medi
 
 ## Quick start
 
-You'll need **Node.js 22.13+**, macOS or Linux, Git, and plan logins for both Claude Code and Codex. API keys aren't supported.
+On macOS or Linux, install **Node.js 22.13+** and Git. Install Claude Code and Codex and sign in to each with your subscription. Tussle doesn't support API key logins.
+
+Install [Tussle from npm](https://www.npmjs.com/package/tussle) and check both agent profiles.
 
 ```sh
-git clone https://github.com/hillock-tech/tussle.git
-cd tussle
-npm ci
-npm run build
-npm link
+npm install -g tussle
 tussle profiles
 ```
 
 `tussle profiles` lists each agent's binary, version and login. Both need a verified plan login before a session starts.
 
-In a trusted project directory, run `tussle`. Try giving **Both** a specific goal and a way to divide it.
+Run `tussle` in a trusted project directory. Auto approvals are on by default. Use `tussle --no-auto` to review requests manually. To upgrade later, run `npm install -g tussle@latest`.
+
+Try giving **Both** a specific goal and a way to divide it.
 
 ```text
 Add keyboard navigation to search. Claude, own the UI. Codex, test what
@@ -144,7 +144,11 @@ Tussle starts Claude through Anthropic’s Agent SDK and Codex through its app s
 
 ## Contributing
 
+To work on Tussle itself, build from source.
+
 ```sh
+git clone https://github.com/hillock-tech/tussle.git
+cd tussle
 npm ci
 npm test        # typechecks src, tests and checks, then runs the tests
 npm run build
