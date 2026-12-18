@@ -72,7 +72,7 @@ The full-screen chat handles scrolling itself. The wheel also navigates session 
 | Ctrl+B / 4 / /board | Toggle the live board with Ctrl+B or an empty-draft 4. Use /chat to return. |
 | /agents | Open the board with native subagents first. |
 | /preview | Compare each agent's branch with its starting commit. See [Directory sessions](#directory-sessions). |
-| /paths, /help, /quit | Show working directories, show help or exit. Ctrl+C clears a draft. With empty input, press Ctrl+C twice within two seconds to quit. |
+| /paths, /help, /quit | Show working directories, show help or exit. Ctrl+C clears a draft. With empty input, press Ctrl+C twice within two seconds to quit and restore the shell screen in supported terminals. |
 | /auto on, /auto off | Auto-accept tool permissions on user and peer turns, including commands, file edits and access to external services. Starts on. Questions still ask. Git commands are included. |
 | /model | Pick a model with ↑↓ and Enter. Esc closes the picker. Use `@claude /model` or `@codex /model` to target a specific agent. |
 | /diffs | Toggle diff previews and full changes. Approvals always show the complete proposal, paged when needed. |

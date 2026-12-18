@@ -95,7 +95,7 @@ Resolving the last disagreement sends the decision to both agents when they’re
 | **Wheel** / **PgUp** / **PgDn** | Scroll without moving your draft. |
 | **Ctrl+Y** / **Ctrl+N** | Allow or deny the current tool request. |
 | **Esc** | Interrupt the selected agent or both in chat. |
-| **Ctrl+C** | Clear the draft. Press twice with empty input to exit. |
+| **Ctrl+C** | Clear the draft. Press twice with empty input to exit and restore the shell screen. |
 
 Type `/` to browse commands. The [full guide](docs/guide.md) covers [profiles](docs/guide.md#profiles), [session linking](docs/guide.md#sessions), [models and effort](docs/guide.md#controls), [subagents](docs/guide.md#board-and-subagents) and [peer messaging](docs/guide.md#collaboration).
 
