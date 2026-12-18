@@ -16,7 +16,8 @@ export type ExtraTool = {
     required?: string[]
     additionalProperties?: false
   }
-  run: (agent: Agent, args: Record<string, unknown>) => unknown
+  // view says whether the result reaches a peer turn (full text) or a direct turn (metadata).
+  run: (agent: Agent, args: Record<string, unknown>, view?: 'peer' | 'direct') => unknown
 }
 
 const summary = z.string().min(1).max(320)
@@ -76,7 +77,7 @@ export function tool<T extends z.ZodObject>(
   name: string,
   description: string,
   schema: T,
-  run: (a: Agent, args: z.infer<T>) => unknown,
+  run: (a: Agent, args: z.infer<T>, view?: 'peer' | 'direct') => unknown,
 ): ExtraTool {
   const { properties, required } = z.toJSONSchema(schema)
   return {
@@ -88,12 +89,24 @@ export function tool<T extends z.ZodObject>(
       required,
       additionalProperties: false,
     },
-    run: (a, args) => run(a, schema.parse(args)),
+    run: (a, args, view) => run(a, schema.parse(args), view),
   }
 }
 function taskMetadata(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(taskMetadata)
   if (!value || typeof value !== 'object') return null
+  // Scoped board reads keep their envelope. Peer-written prose stays out of direct turns.
+  if ((value as { version?: unknown }).version === 1) {
+    const { changes, tasks, ...rest } = value as {
+      changes?: Record<string, unknown>[]
+      tasks?: unknown[]
+    }
+    return {
+      ...rest,
+      ...(changes ? { changes: changes.map(({ title, note, ...card }) => card) } : {}),
+      ...(tasks ? { tasks: tasks.map(taskMetadata) } : {}),
+    }
+  }
   const { id, status, owner, rounds } = value as Record<string, unknown>
   const details = (value as { details?: import('./tasks.js').Details }).details
   return {
@@ -259,14 +272,14 @@ export async function startMessaging(options: Options, members: readonly Agent[]
         ) {
           if (!(await options.approveWrite(actor, t.name + ' ' + raw)) || res.destroyed) throw Error('Denied')
         }
-        const result = await t.run(actor, args)
+        const peerTurn = !!options.isPeerTurn?.(actor)
+        const result = await t.run(actor, args, peerTurn ? 'peer' : 'direct')
         if (t.name === 'read_artifact')
           return result as import('@modelcontextprotocol/sdk/types.js').CallToolResult
         if (t.name === 'share_artifact') return { content: [{ type: 'text', text: JSON.stringify(result) }] }
         if (['create_task', 'claim_task', 'update_task', 'link_activity', 'record_decision'].includes(t.name))
           options.onChange?.(actor, t.name, result)
-        const output =
-          options.tools?.includes(t) && !options.isPeerTurn?.(actor) ? taskMetadata(result) : result
+        const output = options.tools?.includes(t) && !peerTurn ? taskMetadata(result) : result
         return {
           content: [
             { type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output ?? null) },
