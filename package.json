@@ -19,7 +19,7 @@
     "type": "git",
     "url": "git+https://github.com/hillock-tech/tussle.git"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "tussle": "dist/cli.js"

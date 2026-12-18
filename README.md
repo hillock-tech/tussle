@@ -157,6 +157,6 @@ Please open an issue before a large change. Keep pull requests to one change wit
 
 ## License
 
-No license has been chosen yet, so all rights are reserved.
+Tussle is released under the [MIT License](LICENSE). Copyright (c) 2026 Hillock Tech.
 
 Tussle is an independent project. It is not affiliated with Anthropic or OpenAI.

@@ -25,7 +25,7 @@ export async function needsPublish(pkg, request = fetch) {
 }
 
 export function pack(dir, list = names) {
-  for (const file of [...manifest.files, 'README.md'])
+  for (const file of [...manifest.files, 'README.md', 'LICENSE'])
     cpSync(join(root, file), join(dir, file), { recursive: true })
   return list.map((name) => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...manifest, name }, null, 2) + '\n')

@@ -19,6 +19,7 @@ test('both tarballs contain the CLI and the same files', (t) => {
   const files = (p) => p.files.filter((f) => f.path !== 'package.json')
   assert.deepEqual(files(a), files(b))
   assert.ok(files(a).some((f) => f.path === 'dist/cli.js' && (f.mode & 0o111)))
+  assert.ok(files(a).some((f) => f.path === 'LICENSE'), 'ships the license')
 })
 
 test('retry skips identical packages and stops on conflicts or registry failures', async () => {
