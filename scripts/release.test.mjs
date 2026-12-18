@@ -3,12 +3,16 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { needsPublish, pack } from './release.mjs'
+import { names, needsPublish, pack } from './release.mjs'
+
+test('releases publish only the plain name for now', () => {
+  assert.deepEqual(names, ['tussle'])
+})
 
 test('both tarballs contain the CLI and the same files', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'tussle-pack-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const packages = pack(dir)
+  const packages = pack(dir, ['@hillock-tech/tussle', 'tussle'])
   assert.deepEqual(packages.map((p) => p.name), ['@hillock-tech/tussle', 'tussle'])
   const [a, b] = packages
   assert.equal(a.version, b.version)

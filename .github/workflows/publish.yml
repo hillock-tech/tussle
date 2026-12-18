@@ -1,13 +1,15 @@
 name: Publish to npm
 
 # Runs when you publish a GitHub release tagged vX.Y.Z.
-# Needs NPM_TOKEN with publish rights to both names.
+# Uses npm trusted publishing (OIDC). Each package needs a trusted publisher
+# on npmjs.com pointing at hillock-tech/tussle and publish.yml.
 on:
   release:
     types: [published]
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency: npm-release
 
@@ -18,16 +20,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
       - name: Check tag matches package.json
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
+      - name: Use npm 11.5.1 or later for trusted publishing
+        run: npm install -g npm@^11.5.1
       - run: npm ci
       - run: npm test
       - run: npm run build
       - run: node --test scripts/release.test.mjs
-      - name: Publish both public packages
+      - name: Publish to npm
         run: node scripts/release.mjs --publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

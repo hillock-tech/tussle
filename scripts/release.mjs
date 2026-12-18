@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url'
 const registry = 'https://registry.npmjs.org/'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const names = ['@hillock-tech/tussle', 'tussle']
+// Only the plain name for now. Add '@hillock-tech/tussle' back once it exists on npm
+// and has its own trusted publisher.
+export const names = ['tussle']
 
 // A retry may follow a successful first publish and a failed second publish.
 // Never silently accept an unrelated package already occupying this version.
@@ -22,10 +24,10 @@ export async function needsPublish(pkg, request = fetch) {
   return false
 }
 
-export function pack(dir) {
+export function pack(dir, list = names) {
   for (const file of [...manifest.files, 'README.md'])
     cpSync(join(root, file), join(dir, file), { recursive: true })
-  return names.map((name) => {
+  return list.map((name) => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...manifest, name }, null, 2) + '\n')
     const [pkg] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json'], {
       cwd: dir, encoding: 'utf8',
@@ -39,8 +41,9 @@ export function pack(dir) {
 async function main() {
   const publish = process.argv[2] === '--publish'
   if (process.argv.length > (publish ? 3 : 2)) throw Error('Usage: node scripts/release.mjs [--publish]')
-  if (publish && (!process.env.NODE_AUTH_TOKEN || process.env.GITHUB_REF_NAME !== 'v' + manifest.version))
-    throw Error('Publishing requires NODE_AUTH_TOKEN and a matching release tag')
+  // npm trusted publishing signs in with the GitHub Actions OIDC token, so no npm token is needed.
+  if (publish && process.env.GITHUB_REF_NAME !== 'v' + manifest.version)
+    throw Error('Publishing requires a release tag matching the package version')
   const dir = mkdtempSync(join(tmpdir(), 'tussle-release-'))
   try {
     const packages = pack(dir)
