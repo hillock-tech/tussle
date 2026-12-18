@@ -69,7 +69,7 @@ export function completions(draft: string, focus: Focus, bots: Partial<Record<Ag
     const query = mention.replace(/^@ +/, '@').toLowerCase()
     const matches =
       mention === draft
-        ? [...new Set([...agents.map(handle), ...agents, 'both', 'all'])]
+        ? [...new Set([...agents.map(handle), ...agents, 'all'])]
             .map((a) => '@' + a)
             .filter((n) => n.toLowerCase().startsWith(query) && n.toLowerCase() !== query)
         : []
@@ -1108,7 +1108,7 @@ export function Screen({
               {room.shell
                 ? 'Shell · Esc stops'
                 : explicit
-                  ? 'Once · @' + target
+                  ? 'Once · @' + (target === 'both' ? 'all' : target)
                   : options.length
                     ? 'Tab ⇥ complete'
                     : 'Tab ⇥ switch'}

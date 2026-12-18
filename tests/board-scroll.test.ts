@@ -32,7 +32,7 @@ test('board wheel and page keys reach overflowing cards without losing a draft',
   let frame = ''
   stdout.on('data', (data) => {
     const text = stripVTControlCharacters(data.toString())
-    if (text.includes('BOARD')) frame = text
+    if (text.includes('BOARD') || text.includes('Once · @')) frame = text
   })
   const app = render(createElement(Screen, { room, size, quit() {} }), {
     stdin, stdout, interactive: true, debug: true, patchConsole: false,
@@ -60,8 +60,6 @@ test('board wheel and page keys reach overflowing cards without losing a draft',
   await send('\x1b[6~'.repeat(12), /Ticket 11/)
   await send('\x1b[<64;68;14M'.repeat(15), /Ticket 00/)
   // Typing on the board returns to chat with the text in the draft.
-  stdin.emit('data', '/')
-  const deadline = Date.now() + 3000
-  while ((room.view as string) !== 'chat' && Date.now() < deadline) await delay(10)
+  await send('@all hello', /Once · @all/)
   assert.equal(room.view as string, 'chat')
 })

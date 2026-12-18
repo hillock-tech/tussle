@@ -14,4 +14,5 @@ test('help and slash suggestions share the registry and respect addressed comman
   assert.deepEqual(completions('/pre', 'both', bots), ['/preview'])
   assert.deepEqual(route('@all hello', 'codex'), route('@both hello', 'claude'))
   assert.deepEqual(completions('@al', 'codex', bots), ['@all'])
+  assert(!completions('@', 'codex', bots).includes('@both'))
 })
