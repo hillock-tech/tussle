@@ -108,6 +108,19 @@ test('edits go through Tussle approval and only one-time permission is granted',
   assert.equal(no.sent().find((m) => m.id === 1001 && !m.method).result.outcome.optionId, 'no')
 })
 
+test('board actions show a readable card reference and keep the complete approval payload', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  const id = '12345678-abcd-4000-8000-123456789abc'
+  h.bot.events.taskLabel = (key) => key === id ? '#03 · Check session picker' : undefined
+  await h.bot.start()
+  await h.turn('board edit')
+  const label = 'Report progress · #03 · Check session picker'
+  assert(h.shown.some(([kind, text]) => kind === 'tool' && text === label))
+  assert(h.asked[0].startsWith(label))
+  assert(h.asked[0].includes(id))
+})
+
 test('model and effort changes apply before the next prompt', async (t) => {
   const h = harness()
   t.after(() => h.bot.stop())

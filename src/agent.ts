@@ -10,6 +10,7 @@ export type Worker = {
   detail?: string
 }
 export type Events = {
+  taskLabel?: (id: string) => string | undefined
   settings?: () => void
   worker?: (event: Worker) => void
   compacting?: (active: boolean) => void

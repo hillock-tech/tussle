@@ -89,10 +89,21 @@ async function prompt(id, p) {
     content: { type: 'text', text: 'echo:' + text.split('\n').at(-1) },
   })
   if (text.includes('edit')) {
+    const call = text.endsWith('board edit')
+      ? {
+          name: 'call_mcp_tool',
+          title: 'MCP Tool update_task',
+          rawInput: {
+            ServerName: 'tussle',
+            ToolName: 'update_task',
+            Arguments: { action: 'progress', id: '12345678-abcd-4000-8000-123456789abc' },
+          },
+        }
+      : { title: 'Edit notes.txt' }
     update(sessionId, {
       sessionUpdate: 'tool_call',
       toolCallId: 't1',
-      title: 'Edit notes.txt',
+      ...call,
       kind: 'edit',
       status: 'pending',
     })
@@ -106,7 +117,7 @@ async function prompt(id, p) {
           sessionId,
           toolCall: {
             toolCallId: 't1',
-            title: 'Edit notes.txt',
+            ...call,
             content: [{ type: 'diff', path: 'notes.txt', oldText: null, newText: 'hi' }],
           },
           options: [

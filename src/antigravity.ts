@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { Base, levels, rules, peerRules } from './agent.js'
+import { Base, levels, rules, peerRules, type Events } from './agent.js'
 
 // Antigravity CLI speaks the Agent Client Protocol (JSON-RPC over stdio) through `agy acp`.
 // Tussle advertises no file system or terminal capabilities, so agy runs its own tools and
@@ -7,8 +7,26 @@ import { Base, levels, rules, peerRules } from './agent.js'
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void }
 type Option = { optionId: string; kind: string; name?: string }
 
-function describe(call: any) {
-  const lines = [call?.title || call?.kind || 'Tool call']
+const actions = new Map([
+  ['claim_task', 'Claim task'], ['create_task', 'Create task'], ['list_tasks', 'Check board'],
+  ['get_context', 'Check session context'], ['send_message', 'Send peer message'],
+  ['progress', 'Report progress'], ['submit', 'Submit for review'], ['approve', 'Approve task'],
+  ['request_changes', 'Request changes'], ['complete', 'Complete task'],
+])
+
+function heading(call: any, taskLabel: Events['taskLabel']) {
+  const input = call?.rawInput ?? call?.args
+  if (input?.ServerName !== 'tussle') return
+  const args = input.Arguments
+  const action = actions.get(input.ToolName === 'update_task' ? args?.action : input.ToolName)
+  if (!action) return
+  const id = args?.id ?? args?.taskId
+  const task = typeof id === 'string' ? taskLabel?.(id) : undefined
+  return task ? action + ' · ' + task : action
+}
+
+function describe(call: any, taskLabel: Events['taskLabel']) {
+  const lines = [heading(call, taskLabel), call?.title || call?.kind || 'Tool call']
   for (const c of call?.content ?? []) {
     if (c.type === 'diff') lines.push(diff(c))
     else if (c.type === 'content' && c.content?.type === 'text') lines.push(c.content.text)
@@ -160,7 +178,7 @@ export class Antigravity extends Base {
         break
       case 'tool_call':
         this.log('tool', u)
-        show('tool', u.title || u.kind || 'tool')
+        show('tool', heading(u, this.events.taskLabel) || u.title || u.kind || 'tool')
         break
       case 'tool_call_update':
         if (u.status === 'completed' || u.status === 'failed') this.log('tool result', u)
@@ -189,7 +207,7 @@ export class Antigravity extends Base {
       const reject =
         options.find((o) => o.kind === 'reject_once') ?? options.find((o) => o.kind === 'reject_always')
       // Only one-time choices are offered, so a single approval never widens later access.
-      const yes = allow?.kind === 'allow_once' ? await this.ask(describe(p.toolCall)) : false
+      const yes = allow?.kind === 'allow_once' ? await this.ask(describe(p.toolCall, this.events.taskLabel)) : false
       const choice = yes ? allow : reject
       this.write({
         id,

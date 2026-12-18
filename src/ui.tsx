@@ -149,6 +149,12 @@ export class Room {
   }
   events(a: Agent): Events {
     return {
+      taskLabel: (id) => {
+        const index = this.tasks.findIndex((t) => t.id === id)
+        if (index < 0) return
+        return '#' + String(index + 1).padStart(2, '0') + ' · ' +
+          clean(redact(this.tasks[index].description)).replace(/\s+/g, ' ').slice(0, 80)
+      },
       settings: () => this.update(),
       worker: (event) => {
         this.workers[a].set(event.id, event)
