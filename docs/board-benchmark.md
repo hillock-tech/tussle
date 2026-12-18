@@ -1,12 +1,12 @@
 # Board read benchmark
 
-Run from the repository root after installing the locked dependencies. This command saves the aggregate diagnostics locally under the ignored build directory.
+This guide is for maintainers comparing coordination changes before rollout. Run from the repository root after installing the locked dependencies. This command saves the aggregate diagnostics locally under the ignored build directory.
 
 ```sh
 mkdir -p dist && node_modules/.bin/tsx --test --test-reporter=tap tests/board-benchmark.test.ts > dist/board-benchmark.tap
 ```
 
-The same eight cases run in the normal test suite. The fixture uses temporary SQLite files, authenticated loopback MCP clients and scripted agents. It calls no model, reads no session logs and uploads nothing.
+All nine cases run in the normal test suite. The fixture uses temporary SQLite files, authenticated loopback MCP clients and scripted agents. It calls no model, reads no session logs and uploads nothing.
 
 ## What to compare
 
@@ -23,3 +23,30 @@ Seed 2 fixes the UUID prefix. Sequential card numbers determine owners in roster
 - `estimatedTokens` uses a rough four UTF-8 bytes per token, rounded up per run. There is no provider tokenizer or billing data. `providerTokens` remains null. End-to-end model cost, latency and success rates remain unknown.
 
 The gate requires at least 80% fewer total board read bytes on each 1,000-card case. In local runs the scoped arm saved over 99% there, and 65% or more at ten cards. **Empty boards cost more** because the compatibility response is just an empty array and version 1 adds a schema and revision envelope. Use the diagnostics to compare small cases separately. The compatibility path remains available by omitting all arguments.
+
+### Small boards and the rollout gate
+
+The following local sample includes schema costs. Empty boards used about 5.6 times as many bytes with version 1. Ten-card cases saved about 70–74%. The CI threshold applies only at 1,000 cards. Use the current TAP output for exact totals after schema changes.
+
+| Agents | Cards | Compatibility bytes | Scoped bytes |
+| ---: | ---: | ---: | ---: |
+| 2 | 0 | 1,272 | 7,112 |
+| 3 | 0 | 1,908 | 10,668 |
+| 2 | 10 | 60,831 | 18,452 |
+| 3 | 10 | 85,853 | 22,080 |
+| 2 | 1,000 | 5,904,531 | 18,452 |
+| 3 | 1,000 | 8,332,163 | 22,080 |
+
+## Coordination cost per verified goal
+
+The final test runs two scripted agents through the session store, room, peer delivery and authenticated MCP server. Both arms use the same installed tool schemas and ten completed cards. Only the board read arguments and the resulting need for detail reads differ. This isolates the effect of switching clients to scoped reads on the current harness.
+
+Each arm attempts two goals. One completes after independent review. In the other, the fake provider denies the review write. The card must remain in review with no retry or completion. Both runs trigger the room's compaction events and deliberately discard the first snapshot. The scoped client checks that a wider-board cursor fails in its personal view. After compaction, it retries the cursor in its original scope and separately tries the previous revision. Both must request a fresh snapshot. The reviewer obtains a fresh context and snapshot, checks the criteria and opens the synthetic evidence before deciding. This exercises client recovery after memory loss. Native provider compaction is simulated.
+
+The diagnostics count serialized tool definitions, tool calls, MCP content blocks and prompt bytes delivered to the fake adapters. They also report turns by cause, time to create the first card and elapsed time through the terminal outcome. The token estimate divides total bytes across **both attempts** by four and then by verified successes. One denial is intentional, so the 50% completion rate checks scenario parity. It cannot predict real provider performance. Unexpected failures fail the test. Only aggregate diagnostics persist after the temporary session directories are removed.
+
+## Rollback
+
+Keep scoped reads opt-in until replay, visibility, evidence and outcome checks pass. If a client loses context or receives a stale cursor error, clear its saved view and fetch a fresh version 1 snapshot without `since` or `cursor`. Apply all pages before saving the new revision.
+
+To disable scoped reads, discard the client's saved revisions, cursors and cached cards. Send `list_tasks` with an empty argument object and consume the legacy array on each read. Preserve the direct and peer visibility rules. No database downgrade or deletion is needed. Confirm the zero-argument path with the compatibility cases above before re-enabling incremental reads.

@@ -114,6 +114,14 @@ test('queued peer replies reflect later review rounds and redundant reviews are 
   const text = bot.requests.at(-1)!.p.input[0].text
   assert.match(text, /"taskStatus":"approved"/)
   assert.match(text, /"stale":true/)
+
+  // Distinct reviewers on the same task do not supersede each other.
+  const openTask: Task = { id: 'def67890', status: 'review', owner: 'claude', rounds: 0, note: '', description: 'multi' }
+  const multi = new PeerDelivery(() => [{ ...openTask }], () => 7)
+  const r1 = multi.prepare({ id: 'r1', from: 'codex', to: 'claude', time: '', type: 'review', taskId: openTask.id, text: 'Fix edge case A' })
+  const r2 = multi.prepare({ id: 'r2', from: 'antigravity', to: 'claude', time: '', type: 'review', taskId: openTask.id, text: 'Fix edge case B' })
+  assert.equal(JSON.parse(r1.refresh()).taskRevision, 7)
+  assert.equal(JSON.parse(r2.refresh()).text, 'Fix edge case B')
 })
 test('Codex queues peer input until idle and routes external MCP approvals through the same queue', async () => {
   const { events, approvals } = fixture()
