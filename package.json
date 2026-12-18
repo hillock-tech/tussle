@@ -11,13 +11,13 @@
     "pair-programming",
     "code-review"
   ],
-  "homepage": "https://github.com/matthiasbrooks-bp/tussle#readme",
+  "homepage": "https://github.com/hillock-tech/tussle#readme",
   "bugs": {
-    "url": "https://github.com/matthiasbrooks-bp/tussle/issues"
+    "url": "https://github.com/hillock-tech/tussle/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/matthiasbrooks-bp/tussle.git"
+    "url": "git+https://github.com/hillock-tech/tussle.git"
   },
   "license": "UNLICENSED",
   "type": "module",
