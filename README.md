@@ -1,7 +1,10 @@
 <h1 align="center"><img src="docs/media/logo.svg" alt="Tussle" width="384" height="96"></h1>
 
-<p align="center"><strong>Claude Code, Codex and Antigravity CLI in one terminal.</strong><br>
-Give them a shared goal, watch them review each other’s work, and settle the calls that need you.</p>
+<p align="center"><strong>You already pay for these agents. Why aren’t they working together?</strong><br>
+Tussle puts Claude Code, Codex and Antigravity CLI in one terminal conversation.<br>
+They divide the work and review each other’s changes. You settle what they can’t agree on.</p>
+
+<p align="center"><code>npm install -g tussle</code> · Open source · Uses your existing CLI logins</p>
 
 <p align="center">
   <a href="https://github.com/hillock-tech/tussle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hillock-tech/tussle/actions/workflows/ci.yml/badge.svg"></a>
@@ -13,8 +16,8 @@ Give them a shared goal, watch them review each other’s work, and settle the c
   <a href="https://hillock-tech.github.io/tussle/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#one-conversation-separate-contexts">How it works</a> ·
-  <a href="#keyboard-shortcuts">Shortcuts</a> ·
-  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#what-runs-on-your-machine">Privacy and permissions</a> ·
+  <a href="#roadmap">Roadmap</a> ·
   <a href="docs/guide.md">Full guide</a>
 </p>
 
@@ -23,67 +26,97 @@ Give them a shared goal, watch them review each other’s work, and settle the c
 <p align="center"><em>18-second simulated session rendered with Tussle’s terminal UI.</em><br>
 Still frames &nbsp; <a href="docs/media/chat.png">Chat</a> · <a href="docs/media/board.png">Board</a> · <a href="docs/media/decision.png">Decision</a></p>
 
-**Tussle is for developers who already use Claude Code, Codex or Antigravity CLI** and want a second opinion built into the work: one agent builds, another reviews, and you only step in when they disagree. Run any two, or all three.
+**Should pressing ↓ on the last search result wrap to the first?** In the demo, Claude implements wrapping. Codex argues that jumping to the top would surprise keyboard users. Antigravity checks what happens to focus when the list shrinks. After two rounds of requested changes, Tussle puts both proposals in front of you.
 
-- **One prompt, up to three agents.** Send to All, or address one with `@claude`, `@codex` or `@agy`. One agent reports back, so you read one answer.
-- **A shared task board.** Every task has an owner, a checklist and an independent reviewer. Done means reviewed and verified.
-- **Shared folder or separate branches.** Share one folder by default or use <code>tussle --worktree</code> for separate Git branches. `/preview` shows each diff and whether the branches merge cleanly.
-- **You settle disagreements.** After two rounds of requested changes, Tussle stops and asks you to decide.
-- **Pick up where you left off.** `tussle -c` reopens every agent's conversation, the board and the decisions.
+You can [make the call](#settle-a-disagreement) without copying messages between terminals. Tussle sends your decision back to the team so work can continue.
+
+## Why Tussle?
+
+If you use two agents today, you probably carry messages between them: paste the diff, paste the objection, paste the reply. Tussle gives them a direct channel and a shared task board.
+
+- **No permanent lead.** Any agent can own a task, and another agent has to review it. On a shared prompt, one agent reports back, and that role normally rotates.
+- **A different model checks the work.** Codex can review what Claude wrote, and the reverse. The [board](#follow-the-work) keeps the checklist, evidence and review history.
+- **You break ties.** After two rejected reviews, work stops and you see both positions.
+- **Agents share what they can reach.** If only one has your issue tracker connected, the others can [ask it for a lookup](#when-only-one-agent-has-a-tool).
+- **You can pick it up tomorrow.** `tussle -c` reopens each agent’s conversation with the board and decisions.
 
 ## Quick start
 
-On macOS or Linux, install **Node.js 22.13+** and Git. Install at least two of Claude Code, Codex and Antigravity CLI (`agy`), and sign in to each with your subscription. Antigravity needs a Google login. Tussle doesn't support API key logins.
+You need macOS or Linux, **Node.js 22.13+** and at least two of Claude Code, Codex and Antigravity CLI (`agy`). Sign in through each CLI with your subscription, or a Google login for Antigravity. Tussle doesn’t support API key logins.
 
-Install [Tussle from npm](https://www.npmjs.com/package/tussle) and check your agent profiles.
+Open a terminal in a project you trust, then run:
 
 ```sh
 npm install -g tussle
-tussle profiles
+tussle profiles      # at least two agents should show a login
+tussle --no-auto     # ask before actions that need approval
 ```
 
-`tussle profiles` lists each agent's binary, version and login. A session starts with every agent that has a verified plan login, as long as there are at least two.
+> [!IMPORTANT]
+> **Plain `tussle` starts with Auto approvals on, including for work one agent requests from another.** Agents share your current folder and can edit uncommitted files. Start with `--no-auto` until you trust the setup. [Native permissions still apply.](#what-runs-on-your-machine)
 
-Run `tussle` in a trusted project directory. Auto approvals are on by default. Use `tussle --no-auto` to review requests manually. To upgrade later, run `npm install -g tussle@latest`.
+| Command | What opens |
+| --- | --- |
+| `tussle` | A fresh session with Auto on |
+| `tussle -w` | A fresh session with a separate Git worktree per agent, starting at committed HEAD. Needs a Git repo with a commit. |
+| `tussle -c` | The most recent session in this folder, with its original workspace |
+| `tussle --resume` | The session picker |
+
+Auto is on again each time you start Tussle, including with `-c`. To resume with manual approvals, run `tussle -c --no-auto`. The flag works with the other commands too.
 
 In your shell, run `tussle --help` (or `tussle -h`) for launch options, `tussle profiles --help` for sign-in checks and `tussle profiles add --help` for setup. In chat, type `/help` for session commands.
 
-Try giving **All** a specific goal and a way to divide it.
+### Try a peer review
+
+If your project has search, try this prompt. Otherwise, substitute a bug you want to fix. `@all` uses capacity on every active agent’s plan.
 
 ```text
-Add keyboard navigation to search. Claude, own the UI. Codex, test what
-happens when the results change. Antigravity, check screen reader focus.
-Claim tasks and review each other’s work.
+@all Fix keyboard navigation when filtering search results. Have one
+agent reproduce the bug and own the fix. Have another review the change
+and test what happens when the highlighted result disappears. Tell me
+what you verified and which behavior still needs a decision.
 ```
 
-Press **Ctrl+B** to watch the board. Press **I** or **Ctrl+B** to return to chat and write a message. When you come back later, run `tussle -c` in the same directory to reopen the session.
+The agents decide how to split it, so runs differ. Here’s how one might go:
 
-> **Before you start**  
-> Every agent edits your current files, including uncommitted changes. Coordinate who edits each file. To isolate their edits, run `tussle --worktree` in a Git repo with a commit. Each agent gets its own branch starting at HEAD. Use `/paths` to see their directories. Resuming a session preserves its original workspace.
+1. Claude claims the fix and asks Codex to reproduce the failure.
+2. Codex replies that filtering a long list leaves the selection outside the new results.
+3. Claude makes the change, adds a test and submits the task with its evidence.
+4. Codex reviews it and asks for a change. Claude revises and resubmits.
+5. Codex approves. Claude confirms the checklist and closes the task.
+6. One agent tells you what changed, what was verified and what’s still open.
+
+Press **Ctrl+B** to watch the board and **I** to return to chat. In worktree mode, `/preview` shows each agent’s changes and checks whether the committed branches merge cleanly.
 
 ## One conversation, separate contexts
 
-**Tab** cycles **All → Claude → Codex → Antigravity**. You can also address one message without changing the selection.
+```text
+                     You
+                      │  one conversation, one public answer
+            ┌─────────┴─────────┐
+            │      Tussle       │  task board · messages · decisions
+            └─┬───────┬───────┬─┘
+              │       │       │
+         Claude ◄─► Codex ◄─► Antigravity
+              ▲                 ▲
+              └─────────────────┘
+       each with its own login, context, model and tools
+```
+
+**You see one conversation. Each agent keeps its own session.** Tussle runs the installed CLIs and passes short notes and references between them through a local MCP server. Type `/comms` to read that exchange. Peer messages, tool activity, approvals and errors stay visible.
+
+Press **Tab** to choose who gets your next message, or start it with a mention.
 
 | You type | What happens |
 | --- | --- |
-| `@all Find the cause and add a regression test.` | Every active agent receives the prompt immediately. One reports back in chat. |
-| `@claude What happens if the list is empty?` | Only Claude receives the question. |
-| `@codex Review the commit Claude just sent.` | Codex uses its own session and the shared reference. |
-| `@agy Check the empty state.` | Only Antigravity receives it. `@antigravity` works too. |
-| `!git status` or `!/bin/pwd` | Run directly in your launch directory. Esc stops the command. No agent receives it. |
-| `/sessions` or ← on an empty input | Search with /, rename with R, or move any session to Trash with D. T opens Trash. |
-| `/artifacts` | See shared sources and how many parts each agent opened. |
-| `/context` | Compare token usage and see Claude’s breakdown when available. |
-| `/handoff codex` | The selected agent sends Codex a short handoff when every agent is idle. |
-
-Use `/settings` to give each agent a nickname and color, or to turn an agent on or off. Saving applies right away: an agent you turn off stops its turn, and its open tasks go back to the board or to the next active agent. At least two agents stay on. Agents that aren't installed show as **Unavailable**. Type `@` and press Tab to complete a nickname. The original handles still work.
-
-Each agent keeps its own conversation, context meter, model and effort setting. They exchange short notes, paths, task IDs and commit references through a local MCP server. Chat shows task names instead of IDs. You can follow the exchange in `/comms`. A message sent to All consumes capacity on every active agent's plan.
+| `@all Find the cause and add a regression test.` | Every active agent receives it. One reports back. |
+| `@claude What happens if the list is empty?` | Only Claude receives it. `@codex` and `@agy` work the same way. |
+| `!git status` | Runs in your launch directory. No agent sees it. |
+| `/settings` | Turn agents on or off and change their names and colors. At least two stay on. |
 
 ### When only one agent has a tool
 
-Try `@codex Investigate TEST-42 and compare the ticket with this branch.` If only Claude has the issue tracker, the other agents can discover Claude’s tools, request a lookup and continue with the reply. Use `/capabilities` to see connected MCP servers and tools, or `/capabilities jira` to search. Watch requests and replies in `/comms`.
+Try `@codex Investigate TEST-42 and compare the ticket with this branch.` If only Claude has the issue tracker connected, Codex can find that out, ask Claude for the lookup and continue with the reply. `/capabilities` lists every agent’s connected MCP servers and tools.
 
 For a joint document review, try `@all Review this document independently, including the screenshots.` The agent with access can share its original MCP result. The other agents read it in parts on demand. Check `/artifacts` to see what each agent opened. Linked images need a separate fetch.
 
@@ -93,46 +126,41 @@ For a joint document review, try `@all Review this document independently, inclu
 
 A task has one owner. The next active agent reviews it, and any other agent can approve or request changes. **Approved** records the review. **Done** means the owner also reported the outcome and satisfied the recorded checklist and dependencies. Press **Enter** on a card for its criteria, artifacts, observations and review history. Press **Esc**, then **U** to see what triggered each agent’s recent actions and which reviews are pending.
 
-The board works without Git or a connected service. Try `@all Compare three travel options and draft an itinerary. Track sources, costs and review as separate tasks.` Tussle can remind idle agents to update the board. These reminders use plan capacity. `/bell` pauses them along with peer messaging.
-
 ### Settle a disagreement
 
-If a reviewer asks for changes twice, Tussle interrupts work and puts the decision above your input.
+After two rounds of requested changes, Tussle pauses work and shows the owner’s proposal alongside the reviewer’s objection. In the demo, you decide what the arrow keys should do at the ends of the list.
 
 ![Decision panel comparing Claude’s proposal with Codex’s objection and offering three clickable choices](docs/media/decision.png)
 
 - **Accept the owner’s work** to approve the review and continue with the completion checks.
 - **Request the reviewer’s changes** to send the task back for revision and another review.
-- **Give your own instructions** to specify a different fix. You can also type `/resolve Keep focus by item ID. Clear it only if the item disappears.`
+- **Give your own instructions** to specify a different fix. You can also type `/resolve Stop at the last item. Add a regression test for pressing Down twice there.`
 
 Resolving the last disagreement sends the decision to every agent when they’re ready. It doesn’t merge or deploy anything. If you closed Tussle before the decision reached the agents, reopen the session and type `/continue`.
 
-## Keyboard shortcuts
+### Use it for more than code
 
-| Key | Action |
-| --- | --- |
-| **Tab** / **Shift+Tab** | Cycle recipients. Tab completes an open suggestion. |
-| **↑** / **↓** | Recall sent messages in chat. Return to the newest position to restore your draft. |
-| **←** on empty input | Open saved sessions. |
-| **Ctrl+B** | Switch between chat and the task board. |
-| **Ctrl+F** · **Ctrl+T** · **Ctrl+G** | Find text, jump to the top, or return to the latest message. |
-| **Wheel** / **PgUp** / **PgDn** | Scroll without moving your draft. |
-| **Ctrl+Y** / **Ctrl+N** | Allow or deny the current tool request. |
-| **Esc** | Interrupt the selected agent, or every agent when All is selected. |
-| **Ctrl+C** | Clear the draft. Press twice with empty input to exit and restore the shell screen. |
+The board works without Git. The same ownership and review apply to anything the agents can read or write.
 
-Type `/` to browse commands. The [full guide](docs/guide.md) covers [profiles](docs/guide.md#profiles), [session linking](docs/guide.md#sessions), [models and effort](docs/guide.md#controls), [subagents](docs/guide.md#board-and-subagents) and [peer messaging](docs/guide.md#collaboration).
+- **Research.** `@all Compare three approaches to rate limiting for our API. Each of you investigate one, cite sources, then challenge each other’s conclusions.`
+- **Documents.** `@all Review this design doc independently, including the diagrams. Agree on the three changes that matter most.`
+- **Product.** `@all Draft a one-page spec for saved searches. One of you write it, another argue for a smaller version.`
 
 ## What runs on your machine
+
+Tussle is local software with no hosted service of its own. Your prompts, and the files agents read, still go to each agent’s provider.
 
 Tussle starts Claude through Anthropic’s Agent SDK, Codex through its app server and Antigravity through `agy acp`, all over stdio. It uses the existing CLI logins. You can select separate profiles with `tussle --claude work --codex regular --antigravity regular`. Keep credentials out of `~/.config/tussle/config.json`.
 
 - **Permissions.** Auto starts **on** for every agent, including peer turns. Start with `tussle --no-auto` or use `/auto off` to switch to manual approvals. CLI rules, hooks and external tools may allow actions without a Tussle prompt even with Auto off. Auto can allow commands, file edits and external tools on user and peer turns. Use Auto only in a workspace you trust.
-- **Peer messages.** Communication starts on. `/bell` pauses it and `/resume` enables it. Rate limits recover automatically. Agents can keep using plan capacity while they collaborate.
+- **Token use.** Expect to use more than you would with one agent. `@all` uses capacity on every active plan, and so do reviews, peer messages and reminders. Address one agent for small jobs. `/context` shows context use, and `/bell` pauses peer messages and reminders until `/resume`.
+- **Shared sources.** When one agent shares a document with another, the second agent’s provider receives the parts it opens.
 - **Storage.** Sessions, decisions, worktrees and redacted logs live under `.tussle/` in the launch directory. Treat that folder as private. Each agent still communicates with its own service. Tussle threads can appear in Codex’s own session list under the same profile.
 - **Git.** Git commands follow ordinary shell permissions. Auto can approve pulls, merges and pushes on user and peer turns.
 
 ## Troubleshooting
+
+**How do I upgrade?** Run `npm install -g tussle@latest`.
 
 **“needs a verified plan login.”** Run `tussle profiles` to see which agent is missing a login. Sign in with that agent's own CLI, then run `tussle` again. API keys don't count. A session still starts without one agent if two others are signed in.
 
@@ -140,13 +168,26 @@ Tussle starts Claude through Anthropic’s Agent SDK, Codex through its app serv
 
 **An agent can't see my latest edits.** Check `/paths`. Separate worktrees start at your last commit. Run `tussle` to start a new session in the launch checkout.
 
-**Agents stopped talking to each other.** Messaging is paused. Type `/resume`. `/bell` pauses it again.
+**Agents stopped talking to each other.** Check for a pending review decision or approval. If you paused messaging with `/bell`, type `/resume` to turn it back on.
 
 **Antigravity doesn't join.** Install `agy` and sign in with your Google account. Check `/settings`: it may be turned off, or **Unavailable** if `agy` isn't on your PATH. Turning it on adds it to the current session.
 
 **A task is stuck in review.** Press **Ctrl+B**, then **Esc** and **U** to see pending reviews. `/reconcile` asks idle agents to check the board.
 
 **“Open tussle in an interactive terminal.”** Tussle needs a TTY. Run it directly in your terminal, not through a pipe or a script.
+
+## Keyboard shortcuts
+
+**Tab** changes recipient. **Ctrl+B** toggles the board. **Ctrl+Y** and **Ctrl+N** allow or deny a request. **Esc** interrupts. **Ctrl+C** twice on an empty input quits. Type `/` to browse commands, or see [every control](docs/guide.md#controls) in the guide.
+
+## Roadmap
+
+None of these are in a release yet.
+
+- **Lower coordination overhead.** Incremental board reads and targeted wake-ups are merged on `main` ([#2](https://github.com/hillock-tech/tussle/issues/2)). In a [synthetic test](docs/board-benchmark.md) with scripted agents, incremental reads moved about 70–74% fewer bytes on a ten-card board and more bytes on an empty one. The test calls no model, so it says nothing about token bills or task quality.
+- **Clearer `tussle --help`.** Practical examples and help for each subcommand, merged on `main` ([#3](https://github.com/hillock-tech/tussle/issues/3)).
+- **A public benchmark run.** One hard Terminal-Bench 2.0 task, with the result published whether it passes or fails ([#4](https://github.com/hillock-tech/tussle/issues/4)).
+- **Subscription-aware allocation.** Assign work with each plan’s remaining capacity in mind ([#5](https://github.com/hillock-tech/tussle/issues/5)).
 
 ## Contributing
 
