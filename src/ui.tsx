@@ -173,6 +173,7 @@ export class Room {
           data.startsWith('[Tussle Both]')
         )
           kind = 'shared prompt'
+        if (kind === 'response' && typeof data === 'string') this.shared.response(a, data)
         if (kind === 'response' && this.shared.isContributor(a)) kind = 'contributor response'
         this.collaboration?.observe?.(a, kind, data)
         const reminder = this.reminding.has(a)
@@ -321,7 +322,7 @@ export class Room {
       if (!broadcast) this.shared.done(a)
       const prompt = broadcast
         ? this.shared.prompt(a, text, !!this.collaboration && !this.collaboration.paused())
-        : text
+        : this.shared.context(a) + text
       this.bots[a].send(prompt).catch((e) => {
         this.shared.done(a)
         this.add('Error', a + ' ' + String(e))
