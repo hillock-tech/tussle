@@ -70,6 +70,7 @@ function extract(result: any): ContentBlock[] {
 
 export class Artifacts {
   private pending = new Map<string, string>()
+  private acp = new Map<string, { server: string; tool: string }>()
   private candidates = new Map<string, Candidate>()
   constructor(
     private db: DatabaseSync,
@@ -82,6 +83,28 @@ export class Artifacts {
       PRIMARY KEY(session,id))`)
   }
   observe(a: Agent, kind: string, event: any) {
+    if (a === 'antigravity') {
+      const id = event?.toolCallId
+      if (typeof id !== 'string' || !id) return
+      const source = this.acp.get(id)
+      this.acp.delete(id)
+      if (this.paused()) return
+      if (kind === 'tool' && event.sessionUpdate === 'tool_call') {
+        const args = event.rawInput ?? event.args
+        if (event.name === 'call_mcp_tool' && typeof args?.ServerName === 'string' &&
+            typeof args.ToolName === 'string' && args.ServerName && args.ToolName)
+          this.acp.set(id, { server: args.ServerName, tool: args.ToolName })
+        return
+      }
+      if (!source || kind !== 'tool result' || event.sessionUpdate !== 'tool_call_update' ||
+          event.status !== 'completed' || event.error || event.rawOutput?.isError ||
+          !Array.isArray(event.content)) return
+      // Only inline ACP content is eligible. Never share raw tool input, output,
+      // terminal references or diffs, even if attached to a completed MCP call.
+      const content = event.content.flatMap((part: any) =>
+        part?.type === 'content' && part.content ? [part.content] : [])
+      event = { type: 'mcpToolCall', id, ...source, result: { content } }
+    }
     if (this.paused() || !event) return
     if (
       a === 'claude' &&

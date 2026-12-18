@@ -87,6 +87,7 @@ test('automatic cards group a turn, respect explicit focus and never imply compl
   const { tasks, work } = fixture(t)
   work.autoTrack(tasks)
   work.observe('claude', 'tool', { name: 'mcp__tussle__list_tasks' })
+  work.observe('antigravity', 'tool', { name: 'call_mcp_tool', rawInput: { ServerName: 'tussle' } })
   assert.equal(tasks.list().length, 0)
   work.observe('claude', 'tool', { name: 'Read', input: 'private' })
   work.observe('claude', 'diff', 'private')

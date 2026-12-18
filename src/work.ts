@@ -48,6 +48,8 @@ function activity(kind: string, data: unknown) {
   if (kind === 'diff') return data ? 'Diff received' : undefined
   if (kind !== 'tool' && kind !== 'subagent item/started') return
   const x = data as {
+    rawInput?: { ServerName?: string }
+    args?: { ServerName?: string }
     name?: string
     server?: string
     tool?: string
@@ -58,6 +60,7 @@ function activity(kind: string, data: unknown) {
   if (
     !item ||
     item.server === 'tussle' ||
+    (x.name === 'call_mcp_tool' && (x.rawInput ?? x.args)?.ServerName === 'tussle') ||
     x.name?.startsWith('mcp__tussle__') ||
     ['agentMessage', 'reasoning', 'userMessage', 'contextCompaction'].includes(item.type ?? '')
   )

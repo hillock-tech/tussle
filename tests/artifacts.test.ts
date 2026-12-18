@@ -5,13 +5,56 @@ import { Artifacts } from '../src/artifacts.js'
 import { startMessaging } from '../src/messaging.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { agents, type Agent } from '../src/profile.js'
+import { agents, redact, type Agent } from '../src/profile.js'
 
 function database() {
   const db = new DatabaseSync(':memory:')
   db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY); INSERT INTO sessions VALUES('a'),('b')")
   return db
 }
+test('Antigravity shares only matched successful external MCP results with either peer', (t) => {
+  const db = database()
+  t.after(() => db.close())
+  const artifacts = new Artifacts(db, 'a', () => false, () => {})
+  const [share, read] = artifacts.tools
+  const start = (server: string, name = 'call_mcp_tool') =>
+    artifacts.observe('antigravity', 'tool', {
+      sessionUpdate: 'tool_call', toolCallId: 'id', name,
+      rawInput: { ServerName: server, ToolName: 'fetch', Arguments: { query: 'private input' } },
+    })
+  const finish = (text: string, status = 'completed') =>
+    artifacts.observe('antigravity', 'tool result', {
+      sessionUpdate: 'tool_call_update', toolCallId: 'id', status, rawOutput: 'private output',
+      content: [{ type: 'content', content: { type: 'text', text } }, { type: 'diff', path: 'private path' }],
+    })
+  finish('unmatched')
+  start('tussle')
+  finish('internal')
+  start('wiki', 'read_file')
+  finish('local')
+  start('wiki')
+  finish('failed', 'failed')
+  for (const prefix of ['ya29.', '1//', 'AIza', 'GOCSPX-']) {
+    const sample = prefix + 'fake_value-for_testing_only_0123456789'
+    assert.equal(redact('diagnostic ' + sample), 'diagnostic [redacted]')
+    start('wiki')
+    finish(sample)
+  }
+  start('wiki')
+  finish('Reference text')
+  finish('duplicate')
+  const choices = share.run('antigravity', {}) as { id: string; source: string }[]
+  assert.equal(choices.length, 1)
+  assert.equal(choices[0].source, 'wiki__fetch')
+  const { id } = choices[0]
+  assert.throws(() => read.run('codex', { id }), /Unknown/)
+  share.run('antigravity', { id })
+  for (const peer of ['claude', 'codex'] as const) {
+    const result = JSON.stringify(read.run(peer, { id, part: 1 }))
+    assert.match(result, /Reference text/)
+    assert.doesNotMatch(result, /private/)
+  }
+})
 test('original MCP results are private until shared, paged, scoped, resumable and removed with the parent', async (t) => {
   const db = database()
   const events: string[] = []
