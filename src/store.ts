@@ -284,6 +284,11 @@ export class Store {
         ids[a] = nativeId
         record(a, nativeId ? 'link' : 'reset', { prior, nativeId })
       },
+      // Save the members after an agent is turned on or off, so resume brings back the same set.
+      roster: (next: Partial<Pair>) => {
+        this.db.prepare('UPDATE sessions SET profiles=?, fingerprint=? WHERE id=?')
+          .run(JSON.stringify(next), fingerprint(next, c, isolated ? 'worktrees' : 'shared'), id)
+      },
       isolated,
       baseCommit,
       launchHead,

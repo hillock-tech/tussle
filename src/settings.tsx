@@ -1,5 +1,7 @@
 import { Box, Text } from 'ink'
-import { all as agents, config, saveConfig, type Pair, type Agent } from './profile.js'
+import { existsSync } from 'node:fs'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { all as agents, config, entry, expand, saveConfig, type Config, type Pair, type Agent } from './profile.js'
 import { alike } from './contrast.js'
 import { active, toggle } from './roster.js'
 
@@ -80,10 +82,25 @@ export function address(line: string) {
   if (target) return { target, prefix: m[0] }
 }
 
+// An agent is available when its default profile's program is installed.
+export function available(a: Agent, c: Config = config(), path = process.env.PATH ?? '') {
+  const binary = expand(entry(c, a).profiles[entry(c, a).default]?.binary ?? '')
+  if (!binary) return false
+  if (isAbsolute(binary) || binary.includes('/')) return existsSync(binary)
+  return path.split(delimiter).some((dir) => dir && existsSync(join(dir, binary)))
+}
+
 export class SettingsMenu {
   draft = structuredClone(complete(appearance))
-  // Agents that start in new sessions. At least two stay on.
-  on = active(agents, config().off)
+  missing: Agent[]
+  // Agents on in this session, or in new sessions before one starts. At least two stay on.
+  on: Agent[]
+  private initial: Agent[]
+  constructor(current?: readonly Agent[], c = config(), path?: string) {
+    this.missing = agents.filter((a) => !available(a, c, path))
+    this.on = current ? [...current] : active(agents.filter((a) => !this.missing.includes(a)), c.off)
+    this.initial = [...this.on]
+  }
   index = 0
   // Three rows per agent (name, color, on or off), then activity style, save and reset.
   get rows() {
@@ -113,6 +130,8 @@ export class SettingsMenu {
     else if (['\x1b[D', '\x1b[C', '\r'].includes(key)) {
       if (this.index < n && this.index % 3 === 2) {
         try {
+          if (this.missing.includes(a) && !this.on.includes(a))
+            throw Error('Install ' + entry(config(), a).profiles[entry(config(), a).default]?.binary + ', then run tussle profiles add.')
           this.on = toggle(this.on, a, agents)
         } catch (e) {
           this.error = (e as Error).message
@@ -128,12 +147,16 @@ export class SettingsMenu {
       else if (key === '\r') {
         if (this.index === n + 2) {
           this.draft = structuredClone(standard)
-          this.on = [...agents]
+          this.on = agents.filter((x) => !this.missing.includes(x)).slice(0, 3)
         }
         else if (this.index === n + 1) {
           try {
             validate(this.draft)
-            saveConfig({ ...config(), appearance: this.draft, off: agents.filter((x) => !this.on.includes(x)) })
+            // Only the agents you changed update the saved off list, so an agent that
+            // couldn't sign in at launch isn't turned off for later sessions.
+            const c = config()
+            const off = agents.filter((x) => !this.on.includes(x) && (this.initial.includes(x) || !!c.off?.includes(x)))
+            saveConfig({ ...c, appearance: this.draft, off })
             applyAppearance(this.draft)
             return 'saved'
           } catch (e) {
@@ -171,7 +194,14 @@ export function Settings({ menu, width, rows }: { menu: SettingsMenu; width: num
         {defaults[a].padEnd(11)} color <Text color={color}>◀ ● {draft.colors[a]} ▶</Text>
       </Text>,
       <Text>
-        {defaults[a].padEnd(11)} {menu.on.includes(a) ? <Text color={color}>● On</Text> : <Text dimColor>○ Off</Text>}
+        {defaults[a].padEnd(11)}{' '}
+        {menu.on.includes(a) ? (
+          <Text color={color}>● On</Text>
+        ) : menu.missing.includes(a) ? (
+          <Text dimColor>○ Unavailable</Text>
+        ) : (
+          <Text dimColor>○ Off</Text>
+        )}
       </Text>,
     ]
   })
@@ -211,7 +241,9 @@ export function Settings({ menu, width, rows }: { menu: SettingsMenu; width: num
             (editing !== undefined
               ? 'Ctrl+U clear  ↵ set  Esc back'
               : index < agents.length * 3 && index % 3 === 2
-                ? 'On and off apply to new sessions'
+                ? menu.missing.includes(agents[Math.floor(index / 3)])
+                  ? 'Not installed. Run tussle profiles add.'
+                  : 'Save to apply now and in new sessions'
                 : '↑↓ move  ←→ change  ↵ select')}
         </Text>
         <Text dimColor>Esc cancel</Text>

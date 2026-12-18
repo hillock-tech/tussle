@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToString } from 'ink'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -224,12 +226,19 @@ test('sessions keep their members, and two-agent sessions keep their saved finge
   assert.equal(store.list().find((x) => x.id === trio.id)?.antigravity, 'native-1')
   // Without the third agent configured, a three-agent session cannot resume.
   assert.throws(() => store.open({ ...pair, antigravity: 'work' }, two, trio.id))
+  // Turning Codex off mid-session saves the smaller set, so resume brings back the same agents.
+  trio.roster({ claude: 'work', antigravity: 'work' })
+  const resumed = store.open({ claude: 'work', antigravity: 'work' }, three, trio.id)
+  assert.equal(resumed.id, trio.id)
+  assert.deepEqual(Object.keys(resumed.paths), ['claude', 'antigravity'])
 })
 
 test('settings turn agents on and off but keep two on', async () => {
   const { SettingsMenu } = await import('../src/settings.js')
-  const menu = new SettingsMenu()
-  menu.on = ['claude', 'codex', 'antigravity']
+  const { config } = await import('../src/profile.js')
+  const bin = mkdtempSync(join(tmpdir(), 'agy-bin-'))
+  for (const b of ['claude', 'codex', 'agy']) writeFileSync(join(bin, b), '')
+  const menu = new SettingsMenu(['claude', 'codex', 'antigravity'], config(), bin)
   assert.equal(menu.rows, 12)
   const at = (row: number, key = '\r') => {
     menu.index = row
@@ -244,6 +253,24 @@ test('settings turn agents on and off but keep two on', async () => {
   assert.deepEqual(menu.on, ['claude', 'codex', 'antigravity'])
   at(11)
   assert.deepEqual(menu.on, ['claude', 'codex', 'antigravity'])
+})
+
+test('settings show agents without an installed program as unavailable', async () => {
+  const { SettingsMenu, Settings } = await import('../src/settings.js')
+  const { config } = await import('../src/profile.js')
+  const bin = mkdtempSync(join(tmpdir(), 'agy-bin-'))
+  for (const b of ['claude', 'codex']) writeFileSync(join(bin, b), '')
+  const menu = new SettingsMenu(undefined, config(), bin)
+  assert.deepEqual(menu.missing, ['antigravity'])
+  assert.deepEqual(menu.on, ['claude', 'codex'])
+  menu.index = 8
+  menu.input('\r', false)
+  assert.match(menu.error, /Install agy, then run tussle profiles add/)
+  assert.deepEqual(menu.on, ['claude', 'codex'])
+  menu.error = ''
+  const frame = renderToString(createElement(Settings, { menu, width: 80, rows: 30 }), { columns: 80 })
+  assert.match(frame, /Antigravity\s+○ Unavailable/)
+  assert.match(frame, /Not installed\. Run tussle profiles add\./)
 })
 
 test('a session without Claude shows Antigravity peer messages and opens on its first member', async (t) => {

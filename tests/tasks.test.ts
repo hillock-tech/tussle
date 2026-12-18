@@ -102,3 +102,25 @@ test('task tools reject forged identity, invalid actions, code and secrets', (t)
   assert.throws(() => tasks.recordDecision('claude', 'sk-abcdefghijklmnopqrstuvw'))
   assert(!tasks.tools.some((m) => m.name === 'resolve'))
 })
+
+test('turning an agent off frees its work and hands reviewed cards to the next active agent', (t) => {
+  const { tasks } = fixture(t)
+  const claimed = tasks.create('antigravity', 'Write docs').id
+  tasks.claim('antigravity', claimed)
+  const review = tasks.create('antigravity', 'Redact tokens').id
+  tasks.claim('antigravity', review)
+  tasks.update('antigravity', review, 'submit')
+  const approved = tasks.create('antigravity', 'Fix rotation').id
+  tasks.claim('antigravity', approved)
+  tasks.update('antigravity', approved, 'submit')
+  tasks.update('codex', approved, 'approve')
+  const other = tasks.create('codex', 'Keep me').id
+  tasks.claim('codex', other)
+  assert.equal(tasks.release('antigravity', ['claude', 'codex']).length, 3)
+  const by = Object.fromEntries(tasks.list().map((x) => [x.id, x]))
+  assert.deepEqual([by[claimed].owner, by[claimed].status], [null, 'open'])
+  assert.deepEqual([by[review].owner, by[review].status], ['claude', 'review'])
+  assert.deepEqual([by[approved].owner, by[approved].status], ['claude', 'approved'])
+  assert.equal(by[other].owner, 'codex')
+  assert.equal(tasks.history(claimed).at(-1)?.actor, 'tussle')
+})

@@ -5,7 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { destination, startMessaging, type PeerMessage, type ExtraTool } from '../src/messaging.js'
 import { agents, type Agent } from '../src/profile.js'
 
-async function fixture(t: TestContext, tools: ExtraTool[] = [], members: readonly Agent[] = agents) {
+async function fixture(t: TestContext, tools: ExtraTool[] = [], members: readonly Agent[] = agents, active?: () => readonly Agent[]) {
   const messages: PeerMessage[] = []
   let peer = false
   const server = await startMessaging({
@@ -17,6 +17,7 @@ async function fixture(t: TestContext, tools: ExtraTool[] = [], members: readonl
     approveWrite: async () => tools.length > 0,
     onMessage: (m) => messages.push(m),
     isPeerTurn: () => peer,
+    active,
   }, members)
   const clients = {} as Record<Agent, Client>
   t.after(async () => {
@@ -108,6 +109,16 @@ test('three MCP connections keep inboxes and reply destinations separate', async
   await call(third, { ...reply, to: 'claude' })
   assert.equal(messages[1].from, third)
   assert.equal(messages[1].to, 'claude')
+})
+test('an agent turned off mid-session can no longer send or receive peer messages', async (t) => {
+  const third = 'antigravity' as Agent
+  let on: Agent[] = ['claude', 'codex', third]
+  const { call } = await fixture(t, [], ['claude', 'codex', third], () => on)
+  await call('claude', { type: 'fyi', text: 'Hi', to: third })
+  on = ['claude', 'codex']
+  await assert.rejects(call('claude', { type: 'fyi', text: 'Hi', to: third }), /active peer/)
+  await assert.rejects(call(third, { type: 'fyi', text: 'Hi', to: 'claude' }), /Inactive sender/)
+  await call('claude', { type: 'fyi', text: 'Hi' })
 })
 test('only manual pause stops messaging, rolling limits drain automatically', async (t) => {
   const { server, messages, call } = await fixture(t)

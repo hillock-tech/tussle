@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Agent } from './profile.js'
+import { all, type Agent } from './profile.js'
 import { z } from 'zod'
 import { metadata, tool, type ExtraTool } from './messaging.js'
 
@@ -134,8 +134,25 @@ export class Tasks {
   }
 
   // Serialize the transition and its audit event across processes sharing a session.
+  // An agent was turned off. Work it was doing goes back to the board, and cards
+  // waiting on its approval or completion move to the next active agent.
+  release(a: Agent, active: readonly Agent[]) {
+    const order = [...all.slice(all.indexOf(a) + 1), ...all.slice(0, all.indexOf(a))]
+    const heir = order.find((x) => active.includes(x))
+    return this.list()
+      .filter((t) => t.owner === a && !['open', 'complete', 'recorded'].includes(t.status))
+      .map((t) =>
+        this.change('tussle', 'release', t.id, a + ' turned off', (task) => {
+          if (['claimed', 'changes'].includes(task.status) || !heir) {
+            task.owner = null
+            task.status = 'open'
+          } else task.owner = heir
+        }),
+      )
+  }
+
   private change(
-    actor: Agent | 'user',
+    actor: Agent | 'user' | 'tussle',
     action: string,
     id: string,
     note: string,
@@ -146,7 +163,7 @@ export class Tasks {
     let task: Task
     try {
       const tasks = this.list()
-      if (actor !== 'user' && tasks.some((t) => t.status === 'blocked'))
+      if (actor !== 'user' && actor !== 'tussle' && tasks.some((t) => t.status === 'blocked'))
         throw Error('Waiting for a user decision.')
       const found = tasks.find((t) => t.id === id)
       if (!found && !description) throw Error('Unknown task.')

@@ -56,6 +56,8 @@ type Options = {
   onChange?: (actor: Agent, tool: string, result: unknown) => void
   onStop?: () => void
   onQueue?: (agent: Agent) => void
+  // Agents on right now. One turned off mid-session keeps its token but can't send or receive.
+  active?: () => readonly Agent[]
 }
 export function metadata(value: unknown): string {
   const invalid =
@@ -173,7 +175,7 @@ export async function startMessaging(options: Options, members: readonly Agent[]
       (from, data) => {
         const text = metadata(data.text)
         if (manual) throw Error('Messaging paused by the user.')
-        const to = destination(agents, from, data.to)
+        const to = destination(agents.filter((a) => options.active?.().includes(a) ?? true), from, data.to)
         if (data.type === 'reply' || data.replyTo) {
           const original = history.find((m) => m.id === data.replyTo && m.to === from)
           if (!original || original.type === 'fyi')

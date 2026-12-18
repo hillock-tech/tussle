@@ -109,6 +109,7 @@ export async function collaborate(
     },
   )
   const channel = await startMessaging({
+    active: () => agents,
     tools: [
       ...tasks.tools,
       ...artifacts.tools,
@@ -359,6 +360,14 @@ export async function collaborate(
       waiting = undefined
     },
     paused: () => channel.paused,
+    // Call after the agent leaves the active set. Its cards and reminders move to active agents.
+    release: (a) => {
+      const moved = tasks.release(a, agents)
+      refresh()
+      for (const t of room.tasks) if (due.get(t.id)?.agent === a || moved.some((m) => m.id === t.id)) queue(t)
+      schedule()
+      return moved
+    },
 
     command(line) {
       const [cmd, prefix, action, ...note] = line.split(/\s+/)

@@ -200,9 +200,9 @@ async function run(
     room.add('Error', String(e))
     back()
   }
-  const change = (id: string) => {
+  const change = (id: string, reopen = false) => {
     if (leaving) return
-    if (id === session.id) {
+    if (id === session.id && !reopen) {
       room.session.name = store.list().find((s) => s.id === id)!.name
       back()
       return
@@ -243,6 +243,50 @@ async function run(
       pending = undefined
       report(e)
     }
+  }
+  // Settings changed which agents are on. Agents launched with this session stop or
+  // start in place. Antigravity joining a session that started without it reopens
+  // the session. Claude or Codex joining one that started without them waits for a new session.
+  room.roster = async (on) => {
+    c.off = config().off
+    const leaving = agents.filter((a) => !on.includes(a))
+    const joining = on.filter((a) => !agents.includes(a))
+    const returning = joining.filter((a) => channel.connections[a])
+    const reopen = joining.includes('antigravity') && !returning.includes('antigravity')
+    const later = joining.filter((a) => !returning.includes(a) && a !== 'antigravity')
+    if (agents.length - leaving.length + returning.length + (reopen ? 1 : 0) < minimum)
+      throw Error('Keep at least ' + minimum + ' agents running in this session.')
+    if (reopen && agents.some((a) => !leaving.includes(a) && (room.running(a) > 0 || room.status[a] === 'working')))
+      throw Error('Wait for the agents to finish before adding Antigravity.')
+    for (const a of leaving) {
+      const bot = room.bots[a]
+      if (room.status[a] === 'working') await bot.interrupt().catch(() => {})
+      for (const q of room.queue) if (q.agent === a) q.resolve(false)
+      room.queue = room.queue.filter((q) => q.agent !== a)
+      enlist(agents.filter((x) => x !== a))
+      await bot.stop()
+      room.events(a).show('status', 'offline')
+      const moved = room.collaboration?.release?.(a) ?? []
+      room.add('Session · @' + a, 'Turned off.' + (moved.length ? ' ' + moved.length + ' of its tasks moved on the board.' : ''))
+    }
+    for (const a of returning) {
+      const bot = create(a)
+      bot.mcp = channel.connections[a]
+      room.bots[a] = bot
+      room.status[a] = 'starting'
+      enlist([...agents, a])
+      const id = session.ids[a]
+      ;(id ? bot.resume(id) : bot.start()).catch((e) => {
+        room.events(a).show('error', String(e))
+        room.events(a).show('status', 'offline')
+        void bot.stop()
+      })
+      room.add('Session · @' + a, 'Turned on. It sees the board and chat history on its next turn.')
+    }
+    session.roster(Object.fromEntries(agents.map((a) => [a, pair[a]])))
+    for (const a of later) room.add('Session · @' + a, 'Joins your next new session.')
+    if (reopen) change(session.id, true)
+    else back()
   }
   room.control = async (line) => {
     const [cmd, which, wanted] = line.split(/\s+/)

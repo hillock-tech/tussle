@@ -96,6 +96,8 @@ export function route(line: string, focus: Focus) {
 }
 export class Room {
   control?: (line: string) => Promise<void>
+  // Settings saved a new set of agents for this session.
+  roster?: (on: Agent[]) => Promise<void>
   auto = false
   expandedTools = false
   expandedDiffs = false
@@ -129,6 +131,7 @@ export class Room {
     status: (a: Agent) => void
     cancel: () => void
     paused: () => boolean
+    release?: (a: Agent) => Task[]
     command: (line: string) => boolean
   }
   update = () => {}
@@ -739,7 +742,11 @@ export function Screen({
   useTerminalInput((input, pasted) => {
     if (state.settings && !room.queue.length && !ask) {
       const result = state.settings.input(input, pasted)
-      if (result === 'saved') cached = new WeakMap()
+      if (result === 'saved') {
+        cached = new WeakMap()
+        const on = state.settings.on
+        if (on.join() !== agents.join()) void room.roster?.(on).catch((e) => room.add('Error', String(e)))
+      }
       return patch({ settings: result ? undefined : state.settings })
     }
     const { focus, draft, caret, cursor, exitAt } = state
@@ -956,7 +963,7 @@ export function Screen({
       }
       if (line === '/settings') {
         edit('')
-        return patch({ settings: new SettingsMenu() })
+        return patch({ settings: new SettingsMenu(agents) })
       }
       if (line === '/board' || line === '/agents') {
         room.nav.open(room, line === '/agents')
