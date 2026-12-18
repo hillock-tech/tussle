@@ -1,6 +1,6 @@
 {
   "name": "tussle",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run Claude Code and Codex together in one terminal with shared tasks, peer review and resumable sessions.",
   "keywords": [
     "claude-code",
