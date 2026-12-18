@@ -98,7 +98,7 @@ The full-screen chat handles scrolling itself. The wheel also navigates session 
 | /comms, /chat | Filter to peer traffic and coordination or restore the full chat. With two agents, 3 also selects Comms. |
 | /handoff claude | Ask the selected agent, or the next one if Claude is selected, to send Claude a brief handoff and stop. Every agent must be idle with peer messaging enabled. |
 | /continue | Ask every agent to follow the last saved review decision, for example after quitting before delivery. |
-| /activity | List automatic cards and outstanding work. |
+| /activity | Show recent actions, their triggers and pending reminders. |
 | /track ACTIVITY TASK | Link an untracked group to a task held by that agent. Use unique ID prefixes from `/activity` and `/tasks`. Use `/track ACTIVITY dismiss` to remove the group from the board. |
 | /reconcile | Ask idle agents to check outstanding reviews, stale work, and missing completion reports. This can use every active agent's plan. |
 | /tasks, /decisions | Show task owners, review status and decisions. |
@@ -137,7 +137,9 @@ Press Enter on a card to inspect the evidence.
 - **Observed** counts tool starts and diff events associated with the selected task. A tool starting does not establish success.
 - **Verified** shows specific facts from providers. The built-in workspace provider checks the existence, size and modification time of linked relative files of kind `file` in the owner's workspace. It skips symlinks. Checks run on task updates and every 30 seconds while viewing the board. Remote resources remain reported unless a provider verifies them. The provider interface in `src/work.ts` is optional and requires no service account.
 
-Agents select tasks by claiming them or posting progress. The selection clears at idle. When an agent uses a tool or produces a diff without selecting a task, Tussle creates a card in **In Progress**. Further events in that turn stay together until the agent selects a task or goes idle. Idle automatic cards show **Recorded** and do not trigger stale-work reminders or count as completed work. Resuming a session converts old untracked groups into cards once. Press Esc then U or use `/activity` to see them. Tussle records counts, tool names and timestamps without copying tool arguments onto cards.
+Agents select tasks by claiming them or posting progress. A peer request with a task ID or a board reminder for one task links the recipient’s activity to that card. Ownership stays with the original agent. Press **Enter** on a card to see who worked on it and why. An observed test run only means a command started.
+
+When there’s no task link, the board groups tools and diffs in an automatic **In Progress** card. Once everyone on that turn goes idle, the recording moves to activity history and stays out of **Done**. Press **U** on the board or use `/activity` to see recent activity, including the trigger when known, the latest actions and an event count. Action labels omit shell arguments. Older recordings may lack the original purpose.
 
 Submitting a task wakes its reviewer. A request for changes or approval wakes its owner to revise or verify completion. Finishing the last dependency wakes the owner of newly actionable work. Busy recipients get their follow-ups when idle. Resuming a saved session recovers pending work. These turns use plan capacity.
 

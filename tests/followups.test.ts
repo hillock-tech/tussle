@@ -216,7 +216,7 @@ test('resume recovers an outstanding review once after startup', async (t) => {
 })
 
 test('board submission and matching review request coalesce into one reviewer wake-up with instructions', async (t) => {
-  const { claim, update, call, peers, sent, tick } = await setup(t)
+  const { claim, update, call, peers, sent, tick, room } = await setup(t)
   const id = await claim('claude')
   await update('claude', id, 'submit')
   await call('claude', 'send_message', {
@@ -230,6 +230,10 @@ test('board submission and matching review request coalesce into one reviewer wa
   assert.equal(peers.length, 1)
   const payload = JSON.parse(peers[0].text)
   assert.equal(peers[0].agent, 'codex')
+  room.events('codex').log('tool', { type: 'commandExecution', command: 'git diff' })
+  assert.equal(room.work!.current('codex').record?.task, id)
+  assert.equal(room.work!.current('codex').reason, 'Review from @claude')
+  assert.equal(room.tasks.length, 1)
   assert.equal(payload.text, 'Verify SQLite transaction boundaries')
   assert.equal(payload.cause, 'review')
   assert.equal(typeof payload.taskRevision, 'number')

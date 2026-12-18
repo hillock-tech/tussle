@@ -13,7 +13,7 @@ const colors = {
   done: '#77daa6',
   warn: '#ffbf69',
 }
-const order: Task['status'][] = ['blocked', 'changes', 'review', 'claimed', 'open', 'approved', 'complete', 'recorded']
+const order: Task['status'][] = ['blocked', 'changes', 'review', 'claimed', 'open', 'approved', 'complete']
 const plain = (s: string) =>
   redact(s)
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
