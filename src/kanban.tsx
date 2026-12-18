@@ -30,6 +30,17 @@ const peer = (a: Agent) => (a === 'claude' ? 'codex' : 'claude')
 const number = (room: Room, t: Task) => '#' + String(room.tasks.indexOf(t) + 1).padStart(2, '0')
 const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex) → @(claude|codex)$/.test(r.label))
 type Panel = 'activity' | 'task' | 'agents' | 'feed' | 'decisions'
+// Visible columns for this width, centred on the selected one.
+function layout(width: number, col: number) {
+  const n = width >= 105 ? 5 : width >= 84 ? 4 : width >= 64 ? 3 : width >= 44 ? 2 : 1
+  const first = Math.min(columns.length - n, Math.max(0, col - Math.floor((n - 1) / 2)))
+  return { n, first, w: Math.floor((width - n + 1) / n) }
+}
+// The 1-based terminal column of an SGR mouse event.
+function pointer(key: string) {
+  const match = /^\x1b\[<\d+;(\d+);\d+M$/.exec(key)
+  return match ? Number(match[1]) : key.startsWith('\x1b[M') ? key.charCodeAt(4) - 32 : 0
+}
 export class BoardNav {
   typing = true
   column = 0
@@ -53,10 +64,24 @@ export class BoardNav {
     return tasks.find((t) => t.id === this.id) || tasks.find((t) => lane[t.status] === this.column)
   }
   input(room: Room, key: string, rows: number, width: number) {
-    const current = this.selected(room.tasks)
-    const col = current ? lane[current.status] : this.column
-    const cards = room.tasks.filter((t) => lane[t.status] === col)
+    let current = this.selected(room.tasks)
+    let col = current ? lane[current.status] : this.column
     const wheel = wheelDelta(key)
+    // The wheel scrolls the column under the pointer, so a long column scrolls
+    // without first moving the selection into it with ← →.
+    const x = wheel && !this.panel ? pointer(key) : 0
+    if (x) {
+      const { n, first, w } = layout(width, col)
+      const under = first + Math.min(n - 1, Math.floor((x - 1) / (w + 1)))
+      if (under !== col) {
+        const tasks = room.tasks.filter((t) => lane[t.status] === under)
+        if (!tasks.length) return
+        this.column = col = under
+        this.id = tasks[0].id
+        current = tasks[0]
+      }
+    }
+    const cards = room.tasks.filter((t) => lane[t.status] === col)
     const vertical =
       wheel || (['\x1b[A', '\x1bOA'].includes(key) ? -1 : ['\x1b[B', '\x1bOB'].includes(key) ? 1 : 0)
     const horizontal = ['\x1b[D', '\x1bOD'].includes(key) ? -1 : ['\x1b[C', '\x1bOC'].includes(key) ? 1 : 0
@@ -315,9 +340,7 @@ export function Kanban({
   const done = room.tasks.filter((t) => t.status === 'complete').length
   const bar = room.tasks.length ? Math.round((12 * done) / room.tasks.length) : 0
   const attention = room.work ? insights(room.tasks, room.work).length : 0
-  const n = width >= 105 ? 5 : width >= 84 ? 4 : width >= 64 ? 3 : width >= 44 ? 2 : 1
-  const first = Math.min(columns.length - n, Math.max(0, col - Math.floor((n - 1) / 2)))
-  const w = Math.floor((width - n + 1) / n)
+  const { n, first, w } = layout(width, col)
   const h = rows >= 30 ? 7 : rows >= 22 ? 5 : rows >= 17 ? 4 : 3
   const feed = rows >= 28 ? 6 : rows >= 20 ? 5 : rows >= 16 ? 3 : 1
   const title = rows >= 24 ? 3 : 1

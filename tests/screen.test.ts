@@ -274,6 +274,27 @@ test('board scrolls overflowing cards and details with the composer pinned', () 
   for (const w of [36, 60, 100]) render(w, 14)
 })
 
+test('the wheel scrolls the board column under the pointer', () => {
+  const { room, render } = fixture()
+  room.view = 'board'
+  const task = (id: string, status: string) =>
+    ({ id, owner: 'claude', description: 'Item ' + id, status, rounds: 0, note: '' }) as (typeof room.tasks)[number]
+  room.tasks = [task('active', 'claimed'), ...Array.from({ length: 12 }, (_, i) => task('done' + i, 'complete'))]
+  room.nav.open(room)
+  assert.equal(room.nav.id, 'active')
+  // 120 columns show all five lanes, 23 wide plus a gap, so x=110 is DONE.
+  const wheel = (x: number) => room.nav.input(room, '\x1b[<65;' + x + ';20M', 30, 120)
+  wheel(110)
+  assert.equal(room.nav.id, 'done1')
+  for (let i = 0; i < 10; i++) wheel(110)
+  assert.equal(room.nav.id, 'done11')
+  assert.match(render(120, 36), /Item done11/)
+  wheel(5)
+  assert.equal(room.nav.id, 'done11', 'an empty lane under the pointer keeps the selection')
+  wheel(30)
+  assert.equal(room.nav.id, 'active')
+})
+
 test('Both keeps one speaker while steering, preserves errors and allows direct follow-up', async () => {
   const { room, render, sent } = fixture()
   room.send('Status?', room.focus)
