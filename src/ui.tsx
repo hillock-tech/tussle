@@ -320,9 +320,8 @@ export class Room {
       delete this.active[a]
       if (!broadcast) this.add('@you → @' + a, text)
       if (!broadcast) this.shared.done(a)
-      const prompt = broadcast
-        ? this.shared.prompt(a, text, !!this.collaboration && !this.collaboration.paused())
-        : this.shared.context(a) + text
+      const live = !!this.collaboration && !this.collaboration.paused()
+      const prompt = broadcast ? this.shared.prompt(a, text, live) : this.shared.context(a, live, text) + text
       this.bots[a].send(prompt).catch((e) => {
         this.shared.done(a)
         this.add('Error', a + ' ' + String(e))

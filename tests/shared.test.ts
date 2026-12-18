@@ -35,3 +35,30 @@ test('handoff is redacted, capped and reaches a direct prompt too', () => {
   assert.match(context, /… truncated/)
   assert.ok(context.length < 2200)
 })
+
+test('paused messaging drops the handoff and slash commands stay unprefixed', () => {
+  const finish = (shared: SharedReply) => {
+    shared.start([], 'go')
+    const speaker = shared.speaker
+    shared.response(speaker, 'final answer')
+    shared.done(speaker)
+    return speaker === 'claude' ? 'codex' : 'claude'
+  }
+
+  const paused = new SharedReply()
+  const a = finish(paused)
+  paused.start([], 'next')
+  assert.doesNotMatch(paused.prompt(a, 'next', false), /Tussle context|final answer/)
+  assert.equal(paused.context(a), '', 'dropped, not held until resume')
+
+  const direct = new SharedReply()
+  const b = finish(direct)
+  assert.equal(direct.context(b, false, 'hi'), '', 'direct prompt while paused')
+  assert.equal(direct.context(b), '')
+
+  const slash = new SharedReply()
+  const c = finish(slash)
+  assert.equal(slash.context(c, true, '/compact'), '')
+  assert.equal(slash.context(c, true, '  /model opus'), '')
+  assert.match(slash.context(c, true, 'continue'), /final answer/, 'held for the next prompt')
+})
