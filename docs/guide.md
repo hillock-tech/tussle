@@ -85,9 +85,9 @@ The full-screen chat handles scrolling itself. The wheel also navigates session 
 | /comms, /chat | Filter to peer traffic and coordination or restore the full chat. Key 3 also selects Comms. |
 | /handoff claude | Ask Codex to send Claude a brief handoff and stop. Reverse with `/handoff codex`. Both agents must be idle with peer messaging enabled. |
 | /continue | Ask both agents to follow the last saved review decision, for example after quitting before delivery. |
-| /activity | List untracked activity groups and outstanding work. |
+| /activity | List automatic cards and outstanding work. |
 | /track ACTIVITY TASK | Link an untracked group to a task held by that agent. Use unique ID prefixes from `/activity` and `/tasks`. Use `/track ACTIVITY dismiss` to remove the group from the board. |
-| /reconcile | Ask idle agents to check outstanding reviews, stale work, missing completion reports and untracked activity. This can use both plans. |
+| /reconcile | Ask idle agents to check outstanding reviews, stale work, and missing completion reports. This can use both plans. |
 | /tasks, /decisions | Show task owners, review status and decisions. |
 | /resolve approve, /resolve revise, /resolve INSTRUCTIONS | Resolve the current disagreement. You can still include the task ID before approve or revise. |
 
@@ -113,9 +113,9 @@ Press Enter on a card to inspect the evidence.
 - **Observed** counts tool starts and diff events associated with the selected task. A tool starting does not establish success.
 - **Verified** shows specific facts from providers. The built-in workspace provider checks the existence, size and modification time of linked relative files of kind `file` in the owner's workspace. It skips symlinks. Checks run on task updates and every 30 seconds while viewing the board. Remote resources remain reported unless a provider verifies them. The provider interface in `src/work.ts` is optional and requires no service account.
 
-Agents select tasks by claiming them or posting progress. The selection clears at idle. Other activity appears in groups under **U** after Esc. Use `/activity` to see group IDs. Tussle records the event count, latest tool name and time for each group, without duplicating tool arguments. Tracking begins with the updated version. Tussle does not infer tasks from prior chats or scan unrelated repositories.
+Agents select tasks by claiming them or posting progress. The selection clears at idle. When an agent uses a tool or produces a diff without selecting a task, Tussle creates a card in **In Progress**. Further events in that turn stay together until the agent selects a task or goes idle. Idle automatic cards show **Recorded** and do not trigger stale-work reminders or count as completed work. Resuming a session converts old untracked groups into cards once. Press Esc then U or use `/activity` to see them. Tussle records counts, tool names and timestamps without copying tool arguments onto cards.
 
-After 15 seconds with both agents idle, a new review, revision request, approval or repeated untracked activity in a session with tasks can trigger a reminder. Each agent gets at most one automatic reminder between user prompts. Interrupting, denying a request, a blocked review or `/bell` cancels outstanding reminders. Resuming a saved session alone never starts a reminder. The board flags 15 minutes without progress on claimed work. Use `/reconcile` to request a check manually. Waiting and paused work stays on hold. Reminders are model turns and use plan capacity.
+After 15 seconds with both agents idle, a new review, revision request or approval can trigger a reminder. Each agent gets at most one automatic reminder between user prompts. Interrupting, denying a request, a blocked review or `/bell` cancels outstanding reminders. Resuming a saved session alone never starts a reminder. The board flags 15 minutes without progress on claimed work. Use `/reconcile` to request a check manually. Waiting and paused work stays on hold. Reminders are model turns and use plan capacity.
 
 Try `@both Break down the search fix into tasks. Claude, own the UI. Codex, own the tests. Delegate independent investigation to native subagents and review each other’s work.`
 

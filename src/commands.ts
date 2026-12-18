@@ -27,7 +27,7 @@ const commands = [
   { name: '/bell', help: 'Pause peer messages' },
   { name: '/resume', help: 'Resume peer messages' },
   { name: '/tasks', help: 'Show task progress' },
-  { name: '/activity', help: 'Show untracked work' },
+  { name: '/activity', help: 'Show automatic cards and pending work' },
   { name: '/track', help: 'Link or dismiss activity', args: 'ACTIVITY TASK|dismiss' },
   { name: '/reconcile', help: 'Ask idle agents to check the board' },
   { name: '/decisions', help: 'List decisions' },

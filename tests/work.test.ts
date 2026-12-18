@@ -83,6 +83,59 @@ test('a research dependency, document review and completion remain separate acro
   assert.equal(insights(resumed.list(), work).length, 0)
 })
 
+test('automatic cards group a turn, respect explicit focus and never imply completion', (t) => {
+  const { tasks, work } = fixture(t)
+  work.autoTrack(tasks)
+  work.observe('claude', 'tool', { name: 'mcp__tussle__list_tasks' })
+  assert.equal(tasks.list().length, 0)
+  work.observe('claude', 'tool', { name: 'Read', input: 'private' })
+  work.observe('claude', 'diff', 'private')
+  work.observe('codex', 'tool', { type: 'commandExecution' })
+  const cards = tasks.list()
+  assert.deepEqual(cards.map((t) => t.owner), ['claude', 'codex'])
+  assert(!JSON.stringify(cards).includes('private'))
+  assert.equal(work.summary(cards[0]).count, 2)
+  assert.equal(phase(cards[0], cards, work), 'Working')
+  work.idle('claude')
+  assert.equal(phase(cards[0], cards, work), 'Recorded')
+  assert.deepEqual(insights(cards, work, Date.now() + 3600000), [])
+  assert.throws(() => tasks.update('claude', cards[0].id, 'complete', 'Done'), /approval/)
+  work.observe('claude', 'tool', { name: 'Write' })
+  const task = tasks.create('claude', 'Selected task')
+  tasks.claim('claude', task.id)
+  work.focus('claude', task.id)
+  assert.equal(work.observe('claude', 'tool', { name: 'Read' })!.task, task.id)
+  assert.equal(tasks.list().length, 4)
+  assert.equal(work.untracked().length, 0)
+  tasks.update('claude', cards[0].id, 'submit')
+  assert.equal(insights(tasks.list(), work)[0].reason, 'Review pending')
+})
+
+test('resuming automatically cards old activity once and shows new cards immediately', async (t) => {
+  const { db, tasks, work, room } = fixture(t)
+  work.observe('codex', 'tool', { type: 'commandExecution' })
+  work.observe('codex', 'diff', 'private')
+  const other = new Work(db, 'other')
+  other.observe('claude', 'tool', { name: 'Read' })
+  for (const a of agents) room.bots[a] = { discardPeers: () => 0 } as unknown as Adapter
+  const server = await collaborate(room, db)
+  try {
+    assert.equal(room.tasks.length, 1)
+    const card = room.tasks[0]
+    assert.equal(room.work!.summary(card).count, 2)
+    assert.equal(room.work!.active.codex, undefined)
+    work.autoTrack(tasks)
+    assert.equal(tasks.list().length, 1)
+    assert.equal(tasks.history(card.id).length, 1)
+    room.events('claude').log('tool', { name: 'Write' })
+    assert.equal(room.tasks.length, 2)
+    assert.equal(new Work(db, 'test').untracked().length, 0)
+    assert.equal(new Work(db, 'other').untracked().length, 1)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('untracked activity only raises attention while the agent owns unfinished work', (t) => {
   const { tasks, work } = fixture(t)
   const untracked = () => insights(tasks.list(), work).filter((i) => /untracked/.test(i.reason))

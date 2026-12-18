@@ -4,7 +4,7 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { agents, type Agent, type Pair, redact } from './profile.js'
 import { next } from './roster.js'
-import { unfinished, type Task } from './tasks.js'
+import { unfinished, type Task, type Tasks } from './tasks.js'
 
 export type ActivityRecord = {
   id: string
@@ -66,6 +66,7 @@ function activity(kind: string, data: unknown) {
 export class Work {
   active: Partial<Pair> = {}
   private group: Partial<Pair> = {}
+  private tasks?: Tasks
   records: ActivityRecord[]
   evidence = new Map<string, Evidence[]>()
   constructor(
@@ -79,6 +80,10 @@ export class Work {
     this.records = db
       .prepare('SELECT id,agent,task,count,last,time FROM work_activity WHERE session=? ORDER BY time DESC')
       .all(session) as ActivityRecord[]
+  }
+  autoTrack(tasks: Tasks) {
+    this.tasks = tasks
+    for (const row of this.untracked().reverse()) row.task = tasks.recordActivity(row.id)
   }
   focus(a: Agent, id?: string) {
     if (this.active[a] !== id) delete this.group[a]
@@ -103,6 +108,10 @@ export class Work {
     this.db
       .prepare('INSERT OR REPLACE INTO work_activity VALUES(?,?,?,?,?,?,?)')
       .run(r.id, this.session, a, r.task, r.count, last, r.time)
+    if (!r.task && this.tasks) {
+      r.task = this.tasks.recordActivity(r.id)
+      this.active[a] = r.task
+    }
     return r
   }
   untracked(a?: Agent) {
@@ -163,6 +172,7 @@ export function phase(t: Task, tasks: Task[], work?: Work) {
   if (t.status === 'open') return 'Open'
   if (t.status === 'changes')
     return work?.active[t.owner!] === t.id || t.details?.revising ? 'Revising' : 'Revise'
+  if (t.details?.automatic && work?.active[t.owner!] !== t.id) return 'Recorded'
   return work && work.active[t.owner!] !== t.id ? 'Idle' : 'Working'
 }
 export const linkable = (tasks: Task[], agent: Agent) =>
@@ -170,7 +180,7 @@ export const linkable = (tasks: Task[], agent: Agent) =>
 export function insights(tasks: Task[], work: Work, now = Date.now()) {
   const items: { agent: Agent; task?: string; reason: string }[] = []
   for (const t of tasks) {
-    if (!t.owner || ['complete', 'blocked'].includes(t.status)) continue
+    if (!t.owner || t.details?.automatic || ['complete', 'blocked'].includes(t.status)) continue
     const agent = t.status === 'review' ? next(t.owner, agents) : t.owner
     const add = (reason: string) => items.push({ agent, task: t.id, reason })
     const d = t.details

@@ -164,8 +164,13 @@ function details(room: Room, nav: BoardNav, width: number) {
     for (const i of items)
       add('@' + handle(i.agent) + ' · ' + (i.task ? i.task.slice(0, 8) + ' · ' : '') + i.reason)
     if (!items.length) add('No pending reminders.', grey)
-    add('UNTRACKED ACTIVITY', purple)
-    add('Use /track ACTIVITY TASK or /track ACTIVITY dismiss.', grey)
+    add('AUTOMATIC CARDS', purple)
+    for (const t of room.tasks.filter((t) => t.details?.automatic))
+      add(number(room, t) + ' · @' + handle(t.owner!) + ' · ' + t.description)
+    if (room.work?.untracked().length) {
+      add('UNTRACKED ACTIVITY', purple)
+      add('Use /track ACTIVITY TASK or /track ACTIVITY dismiss.', grey)
+    }
     for (const r of room.work?.untracked() ?? []) {
       add(
         '╭─ ' + r.id.slice(0, 8) + ' · @' + handle(r.agent) + ' · ' + clock(new Date(r.time).toISOString()),

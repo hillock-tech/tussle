@@ -14,6 +14,7 @@ const progress = z.strictObject({
 })
 type Progress = z.infer<typeof progress>
 export type Details = {
+  automatic?: boolean
   revising?: boolean
   criteria: string[]
   checked: number[]
@@ -92,6 +93,35 @@ export class Tasks {
       .map(({ data, ...row }) => ({ ...row, details: data ? JSON.parse(String(data)) : empty() })) as Task[]
   }
 
+  // Recording observed activity is passive, even while a decision blocks agent actions.
+  // Recheck the link under the write lock in case another session view resumed first.
+  recordActivity(group: string) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = this.db
+        .prepare('SELECT agent,task,last,time FROM work_activity WHERE session=? AND id=?')
+        .get(this.session, group)
+      if (!row) throw Error('Unknown activity group.')
+      const id = row.task ? String(row.task) : randomUUID()
+      if (!row.task) {
+        this.db.prepare('INSERT INTO tasks(id,session,owner,description,status) VALUES(?,?,?,?,?)')
+          .run(id, this.session, row.agent, 'Activity · ' + row.last, 'claimed')
+        this.db.prepare('INSERT INTO task_details VALUES(?,?)')
+          .run(id, JSON.stringify({ ...empty(), automatic: true }))
+        this.db.prepare(`INSERT INTO task_events(task,actor,action,note,rounds,time)
+          VALUES(?,?,'record','Automatically recorded activity',0,datetime(? / 1000,'unixepoch'))`)
+          .run(id, row.agent, row.time)
+        this.db.prepare('UPDATE work_activity SET task=? WHERE session=? AND id=?')
+          .run(id, this.session, group)
+      }
+      this.db.exec('COMMIT')
+      return id
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
   // Serialize the transition and its audit event across processes sharing a session.
   private change(
     actor: Agent | 'user',
@@ -168,6 +198,7 @@ export class Tasks {
       throw Error('Submit only working tasks. Use progress to report waiting or paused.')
     return this.change(a, action, id, note === undefined ? '' : metadata(note), (t, tasks) => {
       const d = t.details!
+      delete d.automatic
       if (action === 'progress' || action === 'complete') {
         if (t.owner !== a || !['claimed', 'changes', 'approved'].includes(t.status))
           throw Error('Only the owner may report active work.')

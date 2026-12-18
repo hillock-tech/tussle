@@ -87,7 +87,7 @@ For a joint document review, try `@both Review this document independently, incl
 
 ![Task board with one open task, two in progress, one in review and one done, plus messages from both agents](docs/media/board.png)
 
-A task has one owner. The other agent reviews it. **Approved** records the review. **Done** means the owner also reported the outcome and satisfied the recorded checklist and dependencies. Press **Enter** on a card for its criteria, artifacts, observations and review history. Press **Esc**, then **U** for untracked work and pending reviews.
+A task has one owner. The other agent reviews it. **Approved** records the review. **Done** means the owner also reported the outcome and satisfied the recorded checklist and dependencies. Press **Enter** on a card for its criteria, artifacts, observations and review history. Press **Esc**, then **U** for automatic cards and pending reviews.
 
 The board works without Git or a connected service. Try `@both Compare three travel options and draft an itinerary. Track sources, costs and review as separate tasks.` Tussle can remind idle agents to update the board. These reminders use plan capacity. `/bell` pauses them along with peer messaging.
 

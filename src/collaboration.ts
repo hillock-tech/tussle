@@ -2,7 +2,7 @@ import { Artifacts, describeArtifact } from './artifacts.js'
 import { capabilities, describeCapabilities } from './capabilities.js'
 import { PeerCancelled } from './agent.js'
 import { agents, type Agent } from './profile.js'
-import { Work, files, insights, linkable, phase, type Provider } from './work.js'
+import { Work, files, insights, phase, type Provider } from './work.js'
 import { z } from 'zod'
 import { startMessaging, tool, type PeerMessage } from './messaging.js'
 import { Tasks, type Task } from './tasks.js'
@@ -77,6 +77,7 @@ export async function collaborate(
     )
   }
   const tasks = new Tasks(db, session.id, decide)
+  work.autoTrack(tasks)
   const delivery = new PeerDelivery(() => tasks.list())
   room.taskHistory = (id) => tasks.history(id)
   function refresh() {
@@ -293,8 +294,7 @@ export async function collaborate(
       }
       if (kind === 'tool' || kind === 'tool result') artifacts.observe(a, kind, data)
       const record = work.observe(a, kind, data)
-      if (record && !record.task && linkable(room.tasks, a) && record.count >= 2 && !channel.paused)
-        queue(a, 'untracked')
+      if (record?.task && !room.tasks.some((t) => t.id === record.task)) refresh()
     },
     resetReminders: () => {
       cancelReminders()
@@ -394,11 +394,10 @@ export async function collaborate(
               ...insights(room.tasks, work).map(
                 (i) => '@' + i.agent + ' · ' + (i.task?.slice(0, 8) ?? '') + ' ' + i.reason,
               ),
-              ...work
-                .untracked()
-                .map((r) => r.id.slice(0, 8) + ' @' + r.agent + ' · ' + r.count + ' events · ' + r.last),
-              'Use /track ACTIVITY TASK or /track ACTIVITY dismiss.',
-            ].join('\n'),
+              ...room.tasks.filter((t) => t.details?.automatic).map(
+                (t) => t.id.slice(0, 8) + ' @' + t.owner + ' · ' + work.summary(t).count + ' events · ' + t.description,
+              ),
+            ].join('\n') || 'No automatic cards or pending reminders.',
           )
           break
         case '/track': {

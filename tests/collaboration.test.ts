@@ -109,7 +109,10 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
   room.bots.claude.peer = undefined
   const { id } = await call('claude', 'create_task', { description: 'Write tests' })
   await call('claude', 'claim_task', { id })
-  assert.equal(room.tasks[0].owner, 'claude')
+  const claimed = () => room.tasks.find((task) => task.id === id)!
+  assert.equal(claimed().owner, 'claude')
+  assert.equal(room.tasks.length, 2)
+  assert.equal(room.tasks[0].details?.automatic, true)
   room.status = { claude: 'working', codex: 'working' }
   const pending: Array<(reason: Error) => void> = []
   room.bots.claude.sendPeer = () => new Promise<void>((_, reject) => pending.push(reject))
@@ -124,7 +127,7 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
     await call('claude', 'update_task', { id, action: 'submit' })
     await call('codex', 'update_task', { id, action: 'request_changes', note: 'Cover timeout' })
   }
-  assert.equal(room.tasks[0].status, 'blocked')
+  assert.equal(claimed().status, 'blocked')
   assert.match(room.rows.at(-1)!.text, /4 queued messages were cancelled/)
   assert.equal(room.rows.filter((r) => r.label === 'Error').length, 0)
   assert.equal(pending.length, 0)
@@ -154,8 +157,8 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
     }
     assert.throws(() => cmd('/resolve 00000000-0000-0000-0000-000000000000 approve'), /Choose/)
     cmd('/resolve ' + choice)
-    assert.equal(room.tasks[0].status, choice === 'approve' ? 'approved' : 'changes')
-    if (choice !== 'approve') assert.equal(room.tasks[0].note, choice)
+    assert.equal(claimed().status, choice === 'approve' ? 'approved' : 'changes')
+    if (choice !== 'approve') assert.equal(claimed().note, choice)
     assert(!channel.paused)
     assert.match(
       prompts.at(-1)!,
