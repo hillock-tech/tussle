@@ -16,6 +16,8 @@ const expected = 'Approved ' + title + ' and notified @codex.'
 
 test('resolve names on display and suppress redundant peer metadata', () => {
   assert.equal(present(text, [task]), expected)
+  assert.equal(present('Approved `' + id + '` (0d6915d) and notified @codex.', [task]), expected)
+  assert.equal(present('Approved `' + id + '` (`0d6915d`) and notified @codex.', [task]), expected)
   assert.equal(present('Checked ' + title + ' (' + id + ')', [task]), 'Checked ' + title)
   assert.equal(present('Review task ' + id.slice(0, 8), [task]), 'Review ' + title)
   assert.equal(present('Round ' + id, []), 'Round 040b76ee')
@@ -28,7 +30,8 @@ test('resolve names on display and suppress redundant peer metadata', () => {
 
 test('preserve literal text and keep approval context separate from the payload', () => {
   for (const literal of [
-    '`' + id + '`', '```ts\n' + id + '\n```', '~~~\n' + id + '\n~~~',
+    '`echo ' + id + '`', '```ts\n' + id + '\n```', '~~~\n' + id + '\n~~~',
+    'Run: git show ' + id, 'Command: echo `' + id + '`',
     'https://example.org/task/' + id, '[open](https://example.org/?id=' + id + ')',
     'const task = "' + id + '"', 'git show ' + id, '!echo ' + id,
     'diff --git a/x b/x\n@@ -1 +1 @@\n- ' + id + '\n+ ' + id,

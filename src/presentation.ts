@@ -49,14 +49,29 @@ export function present(text: string, tasks: Cards): string {
     }
     if (/^(?:diff --git |@@ |--- |\+\+\+ )/.test(line)) diff = true
     if (!line.trim()) diff = false
-    if (continuation || command.test(line)) {
+    if (continuation || command.test(line) || /\b(?:run|execute|shell|command|terminal)\s*:\s*\S/i.test(line)) {
       continuation = line.trimEnd().endsWith('\\')
       return line
     }
     if (diff || source.test(line)) return line
     // Keep Markdown code spans, links, paths and URL query strings verbatim.
     const protectedPart = /(`+[^`]*`+|`[^`]*$|\]\([^)]*\)|(?<!\S)(?:www\.\S+|\S*[/=]\S+))/gi
-    return line.split(protectedPart).map((part, i) => {
+    // Agents often style a task reference as a standalone Markdown code span.
+    // Unwrap only a recognized card ID, never an expression or a command.
+    const spans = line.split(protectedPart)
+    for (let i = 1; i < spans.length; i += 2) {
+      const part = spans[i]
+      if (/^`[\da-f-]{36}`$/i.test(part)) {
+        const key = part.slice(1, -1)
+        if (key.match(uuid) && lookup(key, tasks)) spans[i] = key
+      } else if (/^`[\da-f]{7,40}`$/i.test(part) && spans[i + 1]?.startsWith(')')) {
+        const prefix = spans.slice(Math.max(0, i - 2), i).join('')
+        const key = /([\da-f-]{36})\s+\($/i.exec(prefix)?.[1]
+        if (key && lookup(key, tasks)) spans[i] = part.slice(1, -1)
+      }
+    }
+    const prose = spans.join('')
+    return prose.split(protectedPart).map((part, i) => {
       if (i % 2) return part
       const reference = /( \()?(?:\btask\s+)?\b([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}|[\da-f]{8})\b(?:\s+\([\da-f]{7,40}\))?(\))?/gi
       return part.replace(reference, (raw, left, id: string, right, offset: number) => {
