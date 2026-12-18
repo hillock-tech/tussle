@@ -16,6 +16,11 @@ export function enlist(members: readonly Agent[]) {
 }
 // Agents recorded in a saved profile pair, in display order.
 export const members = (pair: Partial<Record<Agent, unknown>>) => all.filter((a) => Object.hasOwn(pair, a))
+export function resumeCandidates(saved: Partial<Pair>, off: Agent[] = []) {
+  const chosen = members(saved)
+  if (!saved.antigravity && !off.includes('antigravity')) chosen.push('antigravity')
+  return chosen
+}
 export type Profile = { binary: string; args: string[]; env: Record<string, string> }
 export type Pair = Record<Agent, string>
 type Entry = { default: string; profiles: Record<string, Profile> }

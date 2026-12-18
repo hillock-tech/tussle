@@ -8,6 +8,7 @@ import {
   enlist,
   entry,
   members,
+  resumeCandidates,
   add,
   config,
   inspect,
@@ -121,10 +122,10 @@ async function run(
 ): Promise<string | undefined> {
   const saved = store.list().find((r) => r.id === choice)
   const prior = saved ? JSON.parse(saved.profiles) : undefined
-  // A saved session keeps its members. A new one starts every agent turned on that can sign in.
-  const candidates = prior ? members(prior) : active(all, c.off)
+  // Keep saved members. Older sessions can also opt into the newly available agent.
+  const candidates = prior ? resumeCandidates(prior, c.off) : active(all, c.off)
   const { pair, overrides } = select(c, store.profileRoots, { ...prior, ...flags }, undefined, candidates)
-  if (prior && candidates.some((a) => prior[a] !== pair[a])) choice = 'new'
+  if (prior && members(prior).some((a) => prior[a] !== pair[a])) choice = 'new'
   if (overrides.length) {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
@@ -148,7 +149,8 @@ async function run(
     }
   }
   // Resumed sessions need every saved member. New sessions run without agents that cannot sign in.
-  if (missing.length && (prior || candidates.length - missing.length < minimum)) throw Error(missing[0])
+  if (missing.length && (members(pair).length < minimum || (prior && members(prior).some((a) => !pair[a]))))
+    throw Error(missing[0])
   enlist(members(pair))
   const session = store.open(pair, c, choice)
   const room = new Room(session, pair, login)

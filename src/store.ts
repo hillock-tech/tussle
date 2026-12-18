@@ -147,9 +147,15 @@ export class Store {
     const fingerprint = hash(identity)
     const prev = choice ? this.list().find((s) => s.id === choice) : this.latest(),
       profiles = JSON.stringify(pair)
+    // Validate the saved profile identities before adding a fresh conversation.
+    const savedPair = prev && JSON.parse(prev.profiles)
+    const expanding = !!savedPair && !savedPair.antigravity && !!pair.antigravity &&
+      JSON.stringify({ ...savedPair, antigravity: pair.antigravity }) === profiles
+    const original = expanding ? chosen.filter((a) => a !== 'antigravity') : chosen
     const resume =
-      prev?.profiles === profiles &&
-      (prev.fingerprint === fingerprint || prev.fingerprint === hash(profilesForPair))
+      !!prev && (prev.profiles === profiles || expanding) &&
+      (prev.fingerprint === hash(original.map((a) => identity[chosen.indexOf(a)])) ||
+        prev.fingerprint === hash(original.map((a) => profilesForPair[chosen.indexOf(a)])))
     if (choice && choice !== 'new' && !resume)
       throw Error(
         'Saved profiles or workspace mode changed. Restore the original settings or start a new session.',
@@ -174,7 +180,8 @@ export class Store {
       const start = relative(this.repo, this.root)
       for (const a of chosen) {
         const tree = join(base, a)
-        if (!resume) git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, launchHead)
+        if (!resume || (expanding && a === 'antigravity'))
+          git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, baseCommit ?? launchHead)
         if (!existsSync(join(tree, '.git'))) throw Error('Missing worktree ' + tree)
         paths[a] = join(tree, start)
         mkdirSync(paths[a], { recursive: true })
@@ -183,6 +190,8 @@ export class Store {
     }
     if (!resume)
       this.db.prepare('INSERT INTO sessions(id,profiles,fingerprint) VALUES(?,?,?)').run(id, profiles, fingerprint)
+    else if (expanding)
+      this.db.prepare('UPDATE sessions SET profiles=?, fingerprint=? WHERE id=?').run(profiles, fingerprint, id)
     this.touch(id)
     const ids: Partial<Pair> = resume
       ? Object.fromEntries(chosen.map((a) => [a, prev[a] || undefined]))
