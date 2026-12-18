@@ -6,6 +6,7 @@ import { Work, files, insights, phase, type Provider } from './work.js'
 import { z } from 'zod'
 import { startMessaging, tool, type PeerMessage } from './messaging.js'
 import { Tasks, unfinished, type Task } from './tasks.js'
+import type { Retention } from './retention.js'
 import type { Room } from './ui.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { PeerDelivery } from './delivery.js'
@@ -24,6 +25,7 @@ export async function collaborate(
   room: Room,
   db: DatabaseSync,
   providers: Provider[] = [files(room.session.paths)],
+  retention?: Retention,
 ) {
   const { bots, session } = room
   const error = (e: unknown) => room.add('Error', String(e))
@@ -229,7 +231,7 @@ export async function collaborate(
         '\nResolving this restarts all agents within the existing goal.',
     )
   }
-  const tasks = new Tasks(db, session.id, decide)
+  const tasks = new Tasks(db, session.id, decide, retention)
   work.autoTrack(tasks)
   const delivery = new PeerDelivery(
     () => tasks.list(),

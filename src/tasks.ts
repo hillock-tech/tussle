@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { installRetention } from './retention.js'
+import { installRetention, type Retention } from './retention.js'
 import { all, type Agent } from './profile.js'
 import { next } from './roster.js'
 import { z } from 'zod'
@@ -175,6 +175,7 @@ export class Tasks {
     private db: DatabaseSync,
     private session: string,
     private onBlocked: (task: Task) => void,
+    retention?: Retention,
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS task_events(
       task TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL,
@@ -209,7 +210,7 @@ export class Tasks {
     }
     db.exec('BEGIN IMMEDIATE')
     try {
-      installRetention(db)
+      installRetention(db, retention)
       const missing = db.prepare('SELECT rowid,session FROM tasks WHERE ref IS NULL ORDER BY rowid').all()
       const next = db.prepare('UPDATE tasks SET ref=(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?) WHERE rowid=?')
       for (const row of missing) next.run(row.session as string, row.rowid as number)

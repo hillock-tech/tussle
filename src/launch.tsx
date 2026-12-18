@@ -152,7 +152,7 @@ async function run(
     return new Bot(profile(a, pair[a], c), session.paths[a], room.events(a))
   }
   for (const a of agents) room.bots[a] = create(a)
-  const channel = await collaborate(room, store.db)
+  const channel = await collaborate(room, store.db, undefined, c.retention)
   const switchView = Promise.withResolvers<string>()
   let next: string | undefined,
     leaving = false,

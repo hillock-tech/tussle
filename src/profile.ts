@@ -30,6 +30,7 @@ export type Config = Record<Exclude<Agent, 'antigravity'>, Entry> & {
   // Agents turned off in Settings. New sessions start without them.
   off?: Agent[]
   appearance?: import('./settings.js').Appearance
+  retention?: import('./retention.js').Retention
   repos: Record<string, Partial<Pair>>
 }
 export const expand = (s: string) => s.replace(/^~\//, homedir() + '/')

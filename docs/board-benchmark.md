@@ -51,11 +51,11 @@ A separate test repeats the two- and three-agent board matrix for both visibilit
 
 ## Existing databases and retention
 
-Before upgrading, stop all Tussle processes that share the workspace and back up the private `.tussle` directory if you need the full history. Opening the task board upgrades `.tussle/tussle.db` in place across all saved sessions. Existing cards keep their UUIDs. Cards without a revision start at zero and receive a stable number within their session. Start each client with a fresh snapshot.
+Before upgrading, stop all Tussle processes that share the workspace. Opening the task board upgrades `.tussle/tussle.db` in place across all saved sessions. Existing cards keep their UUIDs. Cards without a revision start at zero and receive a stable number within their session. Start each client with a fresh snapshot.
 
-The first upgrade counts all events and submissions per card before retaining the latest **128 events and 32 review records per card**. SQLite applies the counts, trimming and trigger installation in a single transaction. Subsequent inserts update counts and trim older records in the same transaction as the write. Submission numbers continue increasing across pruning and restarts. Detail reads show up to 12 events and six review records. `historyTotal` counts events since creation, including those pruned.
+Tussle **preserves full task event and review history by default**. On first upgrade, SQLite records all-time event and submission counts in `task_totals` and keeps them updated on every insert. Databases previously opened by 0.3.0 have their automatic trimming triggers removed on open unless you configure retention limits, though records 0.3.0 already trimmed can only be recovered from a pre-upgrade backup. Detail reads still show up to 12 events and six review records, and `historyTotal` counts all events since creation.
 
-These limits apply to task history only. The migration leaves card state, decision records and shared artifacts intact. Pruned text can only be recovered from a pre-upgrade backup. Keep backups private and avoid running older binaries against a migrated workspace because they may count submissions from retained events alone.
+To cap stored history per task, set optional positive integer limits in `~/.config/tussle/config.json`, for example `"retention": {"events": 128, "reviews": 32}` (omit a key or set it to `null` for unlimited). When a cap is set, SQLite trims older records and installs a trigger to maintain the limit in a single transaction, while submission numbers continue increasing across pruning and restarts. Back up `.tussle/` before enabling caps if you need to keep pruned text, keep backups private, and avoid running older binaries against a capped database because they may count submissions from retained events alone. Retention applies to task history only and leaves card state, decision records and shared artifacts intact.
 
 ## Rollback
 

@@ -178,6 +178,8 @@ Context meters estimate window usage from Claude’s context summary and the las
 
 Tussle stores its database in `.tussle/tussle.db` and private append-only JSONL logs in `.tussle/logs/` under the directory where you launch it. Run `tussle -c` in the same directory to resume. Subdirectories have independent histories. The folder contains its own Git ignore rules. Older sessions under the Git common directory remain untouched and are not imported.
 
+Tussle preserves full task event and review history by default, even though detail reads return at most 12 events and six reviews at a time. To cap stored history per task, add `"retention": {"events": 128, "reviews": 32}` to `~/.config/tussle/config.json` (either field is optional; omit or set to `null` to keep full history). Enabling a cap trims older task events or reviews beyond that limit the next time a workspace opens.
+
 - **Shared directory** is the default, including inside Git repositories. Every agent sees the same files, and they can overwrite each other’s changes.
 - **Separate worktrees** are optional. Start a new session with `tussle --worktree` (also `-w` or `--worktrees`) in a Git repository with a commit. Each agent gets a separate branch under `.tussle/worktrees/<session>/<agent>/`, starting in the corresponding subdirectory. Worktrees start at committed HEAD and exclude uncommitted changes.
 
