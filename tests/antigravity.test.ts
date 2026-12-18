@@ -60,7 +60,7 @@ test('starts a session with the Tussle MCP server and runs a turn', async (t) =>
   assert.deepEqual(h.bot.models, ['gemini-4-neon', 'gemini-4-carbon'])
   assert.equal(h.bot.model, 'gemini-4-neon')
   assert.equal(h.bot.effort, 'high')
-  assert.deepEqual(h.bot.effortChoices.get('gemini-4-carbon'), ['low', 'high'])
+  assert.deepEqual(h.bot.effortChoices.get('gemini-4-carbon'), ['low', 'medium', 'high'])
   await h.turn('hello')
   assert.equal(h.text(), 'echo:hello')
   assert.ok(h.bot.commands.includes('/compact'))
@@ -156,6 +156,18 @@ test('resume restores the session without replaying history', async (t) => {
   assert.ok(h.sent().some((m) => m.method === 'session/resume' && m.params.sessionId === 'earlier'))
   await h.turn('next')
   assert.equal(h.sent().find((m) => m.method === 'session/prompt').params.prompt[0].text, 'next')
+  assert.equal(h.bot.effort, 'high')
+  assert.ok(!h.sent().some((m) => m.method === 'session/set_config_option'))
+})
+
+test('new sessions default to medium effort', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  await h.bot.start()
+  assert.equal(h.bot.nextEffort, 'medium')
+  await h.turn('hi')
+  assert.equal(h.bot.effort, 'medium')
+  assert.equal(h.bot.nextEffort, undefined)
 })
 
 test('sign-in detection accepts only a Google account login', async () => {
@@ -241,4 +253,25 @@ test('a session without Claude shows Antigravity peer messages and opens on its 
       .join('\n'),
     /Lookup done/,
   )
+})
+
+test('the session picker lists every session member', async (t) => {
+  const { Store } = await import('../src/store.js')
+  const { savedChoices } = await import('../src/sessions.js')
+  const before = process.cwd()
+  process.chdir(mkdtempSync(join(tmpdir(), 'agy-picker-')))
+  let store: InstanceType<typeof Store>
+  try {
+    store = new Store()
+  } finally {
+    process.chdir(before)
+  }
+  t.after(() => store.db.close())
+  const entry = { default: 'work', profiles: { work: { binary: 'unused', args: [], env: {} } } }
+  const config = { claude: entry, codex: entry, antigravity: entry, repos: {} }
+  const two = store.open({ claude: 'work', codex: 'work' }, config, 'new')
+  const trio = store.open({ claude: 'work', codex: 'work', antigravity: 'work' }, config, 'new')
+  const detail = (id: string) => savedChoices(store).find((c) => c.id === id)!.detail
+  assert.match(detail(trio.id), /Claude work · Codex work · Antigravity work/)
+  assert.doesNotMatch(detail(two.id), /Antigravity/)
 })

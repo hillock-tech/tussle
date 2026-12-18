@@ -13,7 +13,7 @@ export const palette = {
   Lime: '#c1ed75',
   Ice: '#8eeeff',
 }
-const defaults = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', both: 'Both' }
+const defaults = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', both: 'All' }
 export const names = { ...defaults }
 export const accent = {
   claude: palette.Peach,

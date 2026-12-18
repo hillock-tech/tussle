@@ -172,7 +172,7 @@ export class Room {
           kind === 'prompt' &&
           typeof data === 'string' &&
           this.shared.active.has(a) &&
-          data.startsWith('[Tussle Both]')
+          /^\[Tussle (All|Both)\]/.test(data)
         )
           kind = 'shared prompt'
         if (kind === 'response' && typeof data === 'string') {
@@ -326,7 +326,7 @@ export class Room {
     if (broadcast) {
       this.shared.start(this.tasks, text, ready)
       this.session.record(this.shared.speaker, continuation ? 'continuation' : 'both', continuation || text)
-      this.add(continuation ? '@tussle → @both' : '@you → @both', continuation || text)
+      this.add(continuation ? '@tussle → @all' : '@you → @all', continuation || text)
     }
     for (const a of targets) {
       if (['offline', 'starting'].includes(this.status[a])) {
@@ -655,7 +655,10 @@ export function Screen({
         Math.max(0, rows - top - 7 - visible.length - decisionHeight),
       )
   const menuStart = Math.max(0, selected - menuCount + 1)
-  const buttonRow = rows - 4 - visible.length - menuCount
+  const overview = room.view === 'board' || room.view === 'agents'
+  const canvas = overview && !searching && !ask
+  // The board has no message box, so a pending decision sits at the bottom of the screen.
+  const buttonRow = canvas ? rows : rows - 4 - visible.length - menuCount
   const chatHeight = buttonRow - top - decisionHeight
   const height = Math.max(1, chatHeight - 2)
   const detail = ask ? wrapLines(ask.text, width - 4) : []
@@ -663,8 +666,6 @@ export function Screen({
   const approvalHeight = Math.max(1, Math.min(detail.length, rows - top - overhead))
   const previewHeight = rows - top - overhead - approvalHeight
   const count = Math.max(1, Math.ceil(detail.length / approvalHeight))
-  const overview = room.view === 'board' || room.view === 'agents'
-  const canvas = overview && !searching && !ask
   const boardRows = buttonRow - decisionHeight
   const transcript: Line[] = overview && !canvas ? board(room, width - 4) : []
   const tools = new Map<string, { line: Line; count: number }>()
@@ -754,7 +755,7 @@ export function Screen({
           room.tasks.includes(dispute)
         ) {
           if (hit.choice === 'custom') {
-            room.nav.typing = true
+            if (room.view === 'board' || room.view === 'agents') room.view = 'chat'
             if (!state.saved) patch({ saved: { draft, caret } })
             edit('/resolve ' + dispute.id.slice(0, 8) + ' revise ')
           } else {
@@ -780,21 +781,15 @@ export function Screen({
       const nav = room.nav
       if (!pasted && (wheelDelta(input) || ['\x1b[5~', '\x1b[6~'].includes(input)))
         return nav.input(room, input, boardRows, width)
-      if (!pasted && !draft && /^(?:\x1b(?:\[|O)[ABCDHF]|\r|\x14|\x07)$/.test(input))
-        return nav.input(room, input, boardRows, width)
-      if (!nav.typing) {
-        if (pasted || input === 'i' || input === 'I' || /^[!/@]/.test(input)) {
-          nav.typing = true
-          if (pasted || /^[!/@]/.test(input)) insert(input)
-          return room.update()
-        }
-        if (!['\x03', '\x04', '\x06'].includes(input)) {
-          if (exitAt) armExit(0)
-          return nav.input(room, input, boardRows, width)
-        }
-      } else if (!pasted && input === '\x1b') {
-        nav.typing = false
+      // The board has no message box. Typing returns to chat with the text in the draft.
+      if (pasted || input === 'i' || input === 'I' || /^[!/@]/.test(input)) {
+        room.view = 'chat'
+        if (pasted || /^[!/@]/.test(input)) insert(input)
         return room.update()
+      }
+      if (!['\x03', '\x04', '\x06'].includes(input)) {
+        if (exitAt) armExit(0)
+        return nav.input(room, input, boardRows, width)
       }
     }
     if (pasted) {
@@ -908,7 +903,7 @@ export function Screen({
       if (!state.recall) {
         if (down) return
         const items = room.rows.flatMap((r) => {
-          const a = /^@you → @(claude|codex|antigravity|both)$/.exec(r.label)?.[1]
+          const a = /^@you → @(claude|codex|antigravity|all|both)$/.exec(r.label)?.[1]?.replace('all', 'both')
           return a ? [(a === focus && !/^[!@]/.test(r.text.trimStart()) ? '' : '@' + a + ' ') + r.text] : []
         })
         if (!items.length) return
@@ -974,7 +969,7 @@ export function Screen({
         room.add(
           'Approvals',
           room.auto
-            ? 'Auto-accept is on for both agents, including peer requests. Tools can access external services and change files outside this folder. Use /auto off to stop.'
+            ? 'Auto-accept is on for all agents, including peer requests. Tools can access external services and change files outside this folder. Use /auto off to stop.'
             : 'Auto-accept is off. Use /auto on for tool permissions on your turns and peer turns.',
         )
       } else if (line === '/diffs') {
@@ -1056,16 +1051,17 @@ export function Screen({
   })
   if (width < 36 || rows < 13) return <Text wrap="truncate">Resize to 36 × 14 or larger</Text>
   if (state.settings && !ask) return <Settings menu={state.settings} width={width} rows={rows} />
+  const decision = dispute && (
+    <Decision
+      task={dispute}
+      width={width}
+      height={decisionHeight}
+      proposal={room.taskHistory(dispute.id).findLast((e) => e.action === 'submit')?.note}
+    />
+  )
   const composer = (
     <>
-      {dispute && (
-        <Decision
-          task={dispute}
-          width={width}
-          height={decisionHeight}
-          proposal={room.taskHistory(dispute.id).findLast((e) => e.action === 'submit')?.note}
-        />
-      )}
+      {decision}
       {options.slice(menuStart, menuStart + menuCount).map((o, i) => (
         <Text
           key={o}
@@ -1080,7 +1076,7 @@ export function Screen({
       <Box
         flexDirection="column"
         borderStyle="round"
-        borderColor={canvas && !room.nav.typing ? muted : color}
+        borderColor={color}
         paddingX={1}
         height={3 + visible.length}
       >
@@ -1124,9 +1120,9 @@ export function Screen({
             <Text color={color} bold>
               {i ? '  ' : '❯ '}
             </Text>
-            {canvas && !room.nav.typing ? line.replace('▏', '') : line}
+            {line}
             {!draft && !searching && (
-              <Text color={muted}>Message {target === 'both' ? 'both agents' : names[target]}…</Text>
+              <Text color={muted}>Message {target === 'both' ? 'all agents' : names[target]}…</Text>
             )}
           </Text>
         ))}
@@ -1137,9 +1133,7 @@ export function Screen({
           {searching
             ? '↵ older   ↓ newer   Esc close'
             : overview && !options.length
-              ? room.nav.typing
-                ? '↵ send   Esc cards   Ctrl+B chat'
-                : '↑↓ scroll   I type   Ctrl+B chat'
+              ? '↑↓ scroll   Ctrl+B chat'
               : offset
                 ? width >= 64
                   ? options.length
@@ -1171,7 +1165,7 @@ export function Screen({
     return (
       <Box height={rows} width={width} flexDirection="column">
         <Kanban room={room} nav={room.nav} width={width} rows={boardRows} exit={!!exitAt} />
-        {composer}
+        {decision}
       </Box>
     )
   const mode = room.session.isolated ? 'Separate worktrees' : 'Shared directory'

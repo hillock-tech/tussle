@@ -3,8 +3,9 @@ import { useTerminalInput, wheelDelta, move as boundary } from './input.js'
 import { useMemo, useRef, useState } from 'react'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { type Agent, type Launch, redact } from './profile.js'
-import { type Store, sessionName } from './store.js'
+import { members, type Agent, type Launch, redact } from './profile.js'
+import { accent, names } from './settings.js'
+import { type Saved, type Store, sessionName } from './store.js'
 import type { Codex } from './codex.js'
 
 export type Choice = { id: string; title: string; detail: string }
@@ -19,6 +20,10 @@ function when(ms: number) {
         ? Math.floor(minutes / 60) + 'h ago'
         : new Date(ms).toLocaleDateString()
 }
+// Context use for one session member, as a percentage.
+function usage(row: Saved, a: Agent) {
+  return a === 'claude' ? row.claudePct : a === 'codex' ? row.codexPct : (row.antigravityPct ?? null)
+}
 export function savedChoices(store: Store, trash = false) {
   const pct = (value: number | null) => (value == null ? '' : ' ' + value + '%')
   return store.list(trash).map((row) => {
@@ -27,17 +32,11 @@ export function savedChoices(store: Store, trash = false) {
       ...row,
       profiles,
       title: sessionName(row.name),
-      detail:
-        when(row.updated) +
-        ' · Claude ' +
-        profiles.claude +
-        pct(row.claudePct) +
-        ' · Codex ' +
-        profiles.codex +
-        pct(row.codexPct) +
-        ' · ' +
-        row.tasks +
-        ' tasks',
+      detail: [
+        when(row.updated),
+        ...members(profiles).map((a) => names[a] + ' ' + profiles[a] + pct(usage(row, a))),
+        row.tasks + ' tasks',
+      ].join(' · '),
     }
   })
 }
@@ -167,7 +166,7 @@ export function Picker({
         TUSSLE / {title}
       </Text>
       <Text wrap="truncate" color="#95a3bc">
-        {notice || 'Each session keeps both agent conversations together.'}
+        {notice || 'Each session keeps every agent conversation together.'}
       </Text>
       <Box flexDirection="column" flexGrow={1} marginTop={1}>
         {!item && !title.startsWith('Opening') && <Text>No matching sessions found.</Text>}
@@ -470,12 +469,11 @@ export function Library({
               {when(item.updated)} · {item.id.slice(0, 8)}
             </Text>
             <Text> </Text>
-            <Text color={coral} wrap="truncate">
-              Claude {context(item.claudePct)} {item.profiles.claude}
-            </Text>
-            <Text color={mint} wrap="truncate">
-              Codex {context(item.codexPct)} {item.profiles.codex}
-            </Text>
+            {members(item.profiles).map((a) => (
+              <Text key={a} color={accent[a]} wrap="truncate">
+                {names[a]} {context(usage(item, a))} {item.profiles[a]}
+              </Text>
+            ))}
             <Text>
               {item.prompts} prompts · {item.tasks} tasks
             </Text>
@@ -492,8 +490,8 @@ export function Library({
           (deleting
             ? (active
                 ? compact
-                  ? 'Stop both and trash current?'
-                  : 'Stop both agents and move this session to Trash?'
+                  ? 'Stop all and trash current?'
+                  : 'Stop all agents and move this session to Trash?'
                 : 'Move to Trash?') +
               ' ' +
               item.title
@@ -502,7 +500,7 @@ export function Library({
               : query
                 ? 'Showing matches for “' + query + '”'
                 : trash
-                  ? 'Restoring keeps both conversations.'
+                  ? 'Restoring keeps every conversation.'
                   : item
                     ? 'Selected · ' + item.title
                     : 'N New session')}

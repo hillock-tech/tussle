@@ -62,7 +62,7 @@ export function board(room: Room, width: number) {
       (width >= 60 ? '   ·   ' + count('review') + ' in review   ·   ' + count('blocked') + ' blocked' : ''),
   )
   if (!tasks.length)
-    add('No shared tasks yet. Ask both agents to break down a goal and claim tasks.', colors.muted)
+    add('No shared tasks yet. Ask all agents to break down a goal and claim tasks.', colors.muted)
   for (const state of order) {
     for (const t of tasks.filter((t) => t.status === state)) {
       const owner = t.owner ? '@' + handle(t.owner) : 'Unassigned'

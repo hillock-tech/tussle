@@ -36,7 +36,7 @@ const config = (model = 'gemini-4-neon', level = 'high') => [
     id: 'thought_level',
     category: 'thought_level',
     currentValue: level,
-    options: [{ value: 'low' }, { value: 'high' }],
+    options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
   },
 ]
 const current = { model: 'gemini-4-neon', level: 'high' }

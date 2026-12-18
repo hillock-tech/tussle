@@ -36,7 +36,7 @@ export class SharedReply<Extra extends string = never> {
     const role = this.isContributor(a) ? 'contributor' : 'speaker'
     const comms = live ? 'round ' + this.id : 'Messaging paused. Do not exchange notes.'
     return (
-      '[Tussle Both] You are the ' +
+      '[Tussle All] You are the ' +
       role +
       '. @' +
       this.speaker +

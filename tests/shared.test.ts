@@ -63,7 +63,7 @@ test("the speaker's final answer reaches the contributor once on its next prompt
 
   shared.start([], 'do 1 and 3')
   const prompt = shared.prompt(contributor, 'do 1 and 3', true)
-  assert.match(prompt, /^\[Tussle Both\].*\n\[Tussle context\] @\w+ last told the user/)
+  assert.match(prompt, /^\[Tussle All\].*\n\[Tussle context\] @\w+ last told the user/)
   assert.match(prompt, /1\. Put it in Git\n2\. Show workspace mode\n3\. Trim the prompt\n\[End context\]\ndo 1 and 3$/)
   assert.doesNotMatch(prompt, /Interim text|contributor notes/)
   assert.doesNotMatch(shared.prompt(contributor, 'again', true), /Tussle context/, 'delivered once')

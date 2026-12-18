@@ -48,8 +48,9 @@ test('board wheel and page keys reach overflowing cards without losing a draft',
     while (!expected.test(frame) && Date.now() < deadline) await delay(10)
     assert.match(frame, expected)
   }
-  await send('unfinished draft', /unfinished draft/)
-  assert.match(frame, /Ticket 00/)
+  await send('\x1b[5~', /Ticket 00/)
+  // The board has no message box.
+  assert.doesNotMatch(frame, /Message (all|both) agents|❯/)
   assert.doesNotMatch(frame, /Ticket 11/)
   // With only three columns visible, scrolling the rightmost one must not
   // recenter it and put a different column under the pointer on the next tick.
@@ -58,6 +59,9 @@ test('board wheel and page keys reach overflowing cards without losing a draft',
   await send('\x1b[5~'.repeat(12), /Ticket 00/)
   await send('\x1b[6~'.repeat(12), /Ticket 11/)
   await send('\x1b[<64;68;14M'.repeat(15), /Ticket 00/)
-  assert.match(frame, /unfinished draft/)
-  assert.equal(room.nav.typing, true)
+  // Typing on the board returns to chat with the text in the draft.
+  stdin.emit('data', '/')
+  const deadline = Date.now() + 3000
+  while ((room.view as string) !== 'chat' && Date.now() < deadline) await delay(10)
+  assert.equal(room.view as string, 'chat')
 })

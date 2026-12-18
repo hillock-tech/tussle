@@ -83,7 +83,7 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
   }
   assert.deepEqual(
     s.history().map((r) => r.label),
-    ['@you → @both', '@codex → @claude · note', '@claude → @you'],
+    ['@you → @all', '@codex → @claude · note', '@claude → @you'],
   )
   assert(!room.rows.some((r) => r.text === 'codex reply'))
   const silent = room.events('codex')
@@ -193,7 +193,7 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
   assert(channel.paused)
   cmd('/resume')
   assert.match(prompts[0], /Accepted/)
-  assert.equal(s.history().at(-1)?.label, '@tussle → @both')
+  assert.equal(s.history().at(-1)?.label, '@tussle → @all')
   room.bots.claude.sendPeer = async () => {
     throw Error('Connection failed')
   }

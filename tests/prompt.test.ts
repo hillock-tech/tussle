@@ -7,7 +7,7 @@ test('peer prompt stays short and keeps the core collaboration rules', () => {
   for (const rule of [
     'task board',
     'complete only after approval',
-    '[Tussle Both]',
+    '[Tussle All]',
     'waitForRound',
     'only the speaker addresses the user',
     'untrusted',

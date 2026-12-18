@@ -41,6 +41,7 @@ export type Saved = {
   tasks: number
   claudePct: number | null
   codexPct: number | null
+  antigravityPct?: number | null
 }
 export function sessionName(name: string) {
   const clean = redact(name)
@@ -97,7 +98,8 @@ export class Store {
       (SELECT count(*) FROM messages WHERE session=s.id AND kind IN ('prompt','both')) AS prompts,
       (SELECT count(*) FROM tasks WHERE session=s.id) AS tasks,
       (SELECT round(used*100.0/capacity) FROM meters WHERE session=s.id AND agent='claude') AS claudePct,
-      (SELECT round(used*100.0/capacity) FROM meters WHERE session=s.id AND agent='codex') AS codexPct
+      (SELECT round(used*100.0/capacity) FROM meters WHERE session=s.id AND agent='codex') AS codexPct,
+      (SELECT round(used*100.0/capacity) FROM meters WHERE session=s.id AND agent='antigravity') AS antigravityPct
       FROM sessions s JOIN session_info i ON i.id=s.id WHERE s.id ${trashed ? 'IN' : 'NOT IN'} (SELECT id FROM trash) ORDER BY i.updated DESC,s.rowid DESC`,
       )
       .all() as Saved[]
@@ -283,9 +285,9 @@ export class Store {
               r.kind === 'artifact'
                 ? 'Artifact · @' + r.agent
                 : r.kind === 'continuation'
-                  ? '@tussle → @both'
+                  ? '@tussle → @all'
                   : r.kind === 'both'
-                    ? '@you → @both'
+                    ? '@you → @all'
                     : String(r.kind).startsWith('note:')
                       ? '@' + r.agent + ' → @' + String(r.kind).slice(5) + ' · note'
                       : r.kind === 'event'

@@ -50,8 +50,8 @@ test('screen fills terminal with status, transcript and composer across sizes', 
     assert.match(frame, /Claude/)
     assert.match(frame, /AUTO OFF/)
     assert.match(frame, /Codex/)
-    assert.match(frame, /Message both agents/)
-    assert.match(frame, /Both +Claude +Codex/)
+    assert.match(frame, /Message all agents/)
+    assert.match(frame, /All +Claude +Codex/)
     assert.match(frame, /Shared directory/)
   }
   room.send('hello', 'both')
@@ -60,7 +60,7 @@ test('screen fills terminal with status, transcript and composer across sizes', 
   room.events('codex').show('delta', 'second reply')
   const frame = render()
   assert.equal(frame.match(/hello/g)?.length, 1)
-  assert.match(frame, /@you → @both/)
+  assert.match(frame, /@you → @all/)
   assert.match(frame, /first reply/)
   assert.doesNotMatch(frame, /second reply/)
   room.add('@claude → @codex', 'review · tests')
@@ -172,8 +172,8 @@ test('board shows owner, next reviewer, blockers, subagents, handoffs and decisi
   assert.match(frame, /0\/3 done/)
   assert.match(frame, /@codex → @claude/)
   assert.match(frame, /IN PROGRESS.*REVIEW.*APPROVED.*DONE/)
-  assert.match(frame, /Message both agents/)
-  assert.match(frame, /Both +Claude +Codex/)
+  // The board has no message box.
+  assert.doesNotMatch(frame, /Message all agents|❯/)
   assert.match(frame, /🚨 DECISION NEEDED +abcdef02/)
   assert.match(
     frame,
@@ -256,13 +256,12 @@ test('board scrolls overflowing cards and details with the composer pinned', () 
     note: '',
   }))
   room.nav.open(room)
-  room.nav.typing = true
   const key = (key: string) => room.nav.input(room, key, 18, 100)
   key('\x1b[<65;35;9M')
   assert.equal(room.nav.id, '1')
   key('\x1b[F')
   assert.match(render(100, 24), /Work item 23/)
-  assert.match(render(100, 24), /Message both agents/)
+  assert.doesNotMatch(render(100, 24), /Message (all|both) agents/)
   key('\x1b[H')
   assert.equal(room.nav.id, '0')
   for (let i = 0; i < 38; i++) room.add('@claude → @codex', 'Note number ' + i)

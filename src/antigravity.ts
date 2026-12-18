@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { Base, rules, peerRules } from './agent.js'
+import { Base, levels, rules, peerRules } from './agent.js'
 
 // Antigravity CLI speaks the Agent Client Protocol (JSON-RPC over stdio) through `agy acp`.
 // Tussle advertises no file system or terminal capabilities, so agy runs its own tools and
@@ -105,6 +105,9 @@ export class Antigravity extends Base {
       this.sessionId = r.sessionId
     }
     this.options(r?.configOptions)
+    // New sessions start at medium effort. Resumed sessions keep their saved level.
+    if (!resume && !this.nextEffort && this.effort !== 'medium' && levels(this).includes('medium'))
+      this.nextEffort = 'medium'
     for (const line of this.early.splice(0)) await this.receive(line)
     this.events.save(this.sessionId)
     this.idle()

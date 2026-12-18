@@ -12,7 +12,7 @@ const commands = [
   { name: '/auto', help: 'Control automatic approvals', args: 'on|off' },
   { name: '/copy', help: 'Copy the latest agent reply' },
   { name: '/context', help: 'Show token estimates' },
-  { name: '/capabilities', help: 'Search connected tools for both agents', args: '[QUERY]' },
+  { name: '/capabilities', help: 'Search connected tools for all agents', args: '[QUERY]' },
   { name: '/artifacts', help: 'List shared sources and readers' },
   { name: '/continue', help: 'Continue from the last saved review decision' },
   { name: '/handoff', help: 'Request a handoff summary', args: 'claude|codex|antigravity' },
@@ -40,10 +40,10 @@ export function commandNames(addressed = false) {
 }
 
 export const helpText = [
-  'Tab cycles recipients. @ overrides once. Both agents work and one reports back. Type / to browse, ↑↓ to select and Tab to complete.',
+  'Tab cycles recipients. @ overrides once. All agents work and one reports back. Type / to browse, ↑↓ to select and Tab to complete.',
   'Use !command in the launch directory. Esc stops it. ↑↓ recall chat messages. ← on empty input picks a session pair.',
   'Scroll with the wheel or PgUp/PgDn. Ctrl+T jumps to the top, Ctrl+G to the latest reply. Ctrl+F finds text. Enter finds older matches, ↓ newer, Esc closes. Drag to copy or click [Copy].',
-  'Type on the board to send. Esc focuses cards, I returns to the composer. Enter opens a card, Tab switches agents, M shows messages and D shows decisions.',
+  'On the board, I or a typed message returns to chat. Enter opens a card, Tab switches agents, M shows messages and D shows decisions.',
   '',
   ...commands.map(({ name, args, help }) => name + (args ? ' ' + args : '') + '  ' + help),
 ].join('\n')

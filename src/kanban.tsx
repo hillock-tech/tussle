@@ -44,7 +44,6 @@ function pointer(key: string) {
   return match ? Number(match[1]) : key.startsWith('\x1b[M') ? key.charCodeAt(4) - 32 : 0
 }
 export class BoardNav {
-  typing = true
   column = 0
   id = ''
   agent?: Agent
@@ -53,7 +52,6 @@ export class BoardNav {
   first = -1
   open(room: Room, workers = false) {
     this.first = -1
-    this.typing = true
     this.agent = workers ? agents[0] : undefined
     this.panel = workers ? 'agents' : undefined
     this.scroll = 0
@@ -363,22 +361,13 @@ export function Kanban({
   const start = Math.min(nav.scroll, Math.max(0, panel.length - (rows < 11 ? rows - 2 : rows - 5)))
   const footer = exit
     ? 'Ctrl+C again to exit'
-    : nav.typing && nav.panel
-      ? 'PgUp/PgDn scroll details'
-      : nav.typing
-        ? (() => {
-            const last = room.rows.findLast(
-              (r) => !r.label.endsWith(' tool') && !r.label.endsWith(' diff') && !r.label.endsWith(' · note'),
-            )
-            return last ? last.label + '   ' + clean(last.text) : 'Compose a message'
-          })()
-        : nav.panel
-          ? 'I message   ↑↓ scroll   Esc back   Tab agents'
-          : width >= 102
-            ? 'I message   ← → columns   ↑↓ cards   Enter details   Tab agents   U activity   M feed   D decisions   Ctrl+B chat'
-            : width >= 60
-              ? 'I message  ←→ columns  ↑↓ cards  Enter view  Ctrl+B chat'
-              : 'I message  ↑↓  Enter  Esc chat'
+    : nav.panel
+      ? 'I message   ↑↓ scroll   Esc back   Tab agents'
+      : width >= 102
+        ? 'I message   ← → columns   ↑↓ cards   Enter details   Tab agents   U activity   M feed   D decisions   Ctrl+B chat'
+        : width >= 60
+          ? 'I message  ←→ columns  ↑↓ cards  Enter view  Ctrl+B chat'
+          : 'I message  ↑↓  Enter  Esc chat'
   if (rows < 11)
     return (
       <Box height={rows} flexDirection="column">
@@ -565,7 +554,7 @@ export function Kanban({
                 <Text color={grey} wrap="truncate">
                   {room.tasks.length
                     ? 'No peer messages yet'
-                    : 'No shared tasks yet. Ask both agents to divide the work.'}
+                    : 'No shared tasks yet. Ask all agents to divide the work.'}
                 </Text>
               ) : (
                 recent.map((r, i) => (
