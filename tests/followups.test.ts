@@ -155,17 +155,32 @@ test('an owner reporting a pause or waiting for input cancels pending completion
   }
 })
 
-for (const cancel of ['bell', 'interrupt', 'dispute']) {
+for (const action of ['submit', 'request_changes', 'approve']) {
+  test('/resume restores ' + action + ' once after /bell', async (t) => {
+    const { claim, update, room, tick, sent, expectWake } = await setup(t)
+    const board = room.collaboration!
+    const id = await claim('claude')
+    await update('claude', id, 'submit')
+    if (action !== 'submit') await update('codex', id, action)
+    board.command('/bell')
+    tick()
+    assert.deepEqual(sent, [])
+    board.command('/resume')
+    expectWake(action === 'submit' ? 'codex' : 'claude', id)
+    board.command('/resume')
+    tick()
+    assert.deepEqual(sent, [])
+  })
+}
+
+for (const cancel of ['interrupt', 'dispute']) {
   test(cancel + ' cancels queued follow-ups', async (t) => {
     const { claim, update, room, status, tick, sent } = await setup(t)
     status('codex', 'working')
     const id = await claim('claude')
     await update('claude', id, 'submit')
     const board = room.collaboration!
-    if (cancel === 'bell') {
-      board.command('/bell')
-      board.command('/resume')
-    } else if (cancel === 'interrupt') board.cancel()
+    if (cancel === 'interrupt') board.cancel()
     else {
       await update('codex', id, 'request_changes')
       await update('claude', id, 'submit')

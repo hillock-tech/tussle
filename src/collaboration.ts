@@ -310,9 +310,8 @@ export async function collaborate(
       timer.unref()
     }
   }
-  const pending = blocked()
-  if (pending) decide(pending)
-  else {
+  function recover() {
+    if (blocked() || waiting) return
     // An ordinary claim is actionable on resume only if a dependency
     // completed after the owner's last report. Row IDs break timestamp ties.
     const last = new Map(db.prepare(`SELECT e.task, max(e.rowid) AS seq FROM task_events e
@@ -325,6 +324,9 @@ export async function collaborate(
     }
     schedule()
   }
+  const pending = blocked()
+  if (pending) decide(pending)
+  else recover()
   room.collaboration = {
     observe: (a, kind, data) => {
       if (kind === 'denial') {
@@ -421,7 +423,11 @@ export async function collaborate(
           break
         }
         case '/resume':
-          channel.resume()
+          if (channel.paused) {
+            channel.resume()
+            refresh()
+            recover()
+          }
           room.add('Comms', 'Peer messages enabled. Use /bell to pause.')
           break
         case '/activity':
