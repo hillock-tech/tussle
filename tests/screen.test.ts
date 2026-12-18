@@ -295,6 +295,23 @@ test('the wheel scrolls the board column under the pointer', () => {
   assert.equal(room.nav.id, 'active')
 })
 
+test('wheeling over the last visible lane keeps the lanes in place', () => {
+  const { room, render } = fixture()
+  room.view = 'board'
+  const task = (id: string, status: string) =>
+    ({ id, owner: 'claude', description: 'Item ' + id, status, rounds: 0, note: '' }) as (typeof room.tasks)[number]
+  room.tasks = [task('a', 'open'), task('b', 'claimed'), task('r0', 'review'), task('r1', 'review'), task('p', 'approved')]
+  room.nav.open(room)
+  render(80, 30)
+  // 80 columns show three lanes, 26 wide plus a gap: OPEN, IN PROGRESS, REVIEW.
+  const wheel = () => room.nav.input(room, '\x1b[<65;70;20M', 30, 80)
+  wheel()
+  render(80, 30)
+  wheel()
+  assert.equal(room.nav.id, 'r1', 'stays in REVIEW instead of jumping to APPROVED')
+  assert.match(render(80, 30), /OPEN/)
+})
+
 test('Both keeps one speaker while steering, preserves errors and allows direct follow-up', async () => {
   const { room, render, sent } = fixture()
   room.send('Status?', room.focus)

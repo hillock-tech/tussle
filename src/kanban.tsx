@@ -30,11 +30,13 @@ const peer = (a: Agent) => (a === 'claude' ? 'codex' : 'claude')
 const number = (room: Room, t: Task) => '#' + String(room.tasks.indexOf(t) + 1).padStart(2, '0')
 const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex) → @(claude|codex)$/.test(r.label))
 type Panel = 'activity' | 'task' | 'agents' | 'feed' | 'decisions'
-// Visible columns for this width, centred on the selected one.
-function layout(width: number, col: number) {
+// Visible columns for this width. The window stays put while the selected column
+// is inside it, so wheeling over a lane never shifts the lanes under the pointer.
+function layout(width: number, col: number, prev = -1) {
   const n = width >= 105 ? 5 : width >= 84 ? 4 : width >= 64 ? 3 : width >= 44 ? 2 : 1
-  const first = Math.min(columns.length - n, Math.max(0, col - Math.floor((n - 1) / 2)))
-  return { n, first, w: Math.floor((width - n + 1) / n) }
+  const centred = Math.min(columns.length - n, Math.max(0, col - Math.floor((n - 1) / 2)))
+  const keep = prev >= 0 && prev <= columns.length - n && col >= prev && col < prev + n
+  return { n, first: keep ? prev : centred, w: Math.floor((width - n + 1) / n) }
 }
 // The 1-based terminal column of an SGR mouse event.
 function pointer(key: string) {
@@ -48,7 +50,9 @@ export class BoardNav {
   agent?: Agent
   panel?: Panel
   scroll = 0
+  first = -1
   open(room: Room, workers = false) {
+    this.first = -1
     this.typing = true
     this.agent = workers ? 'claude' : undefined
     this.panel = workers ? 'agents' : undefined
@@ -71,7 +75,8 @@ export class BoardNav {
     // without first moving the selection into it with ← →.
     const x = wheel && !this.panel ? pointer(key) : 0
     if (x) {
-      const { n, first, w } = layout(width, col)
+      const { n, first, w } = layout(width, col, this.first)
+      this.first = first
       const under = first + Math.min(n - 1, Math.floor((x - 1) / (w + 1)))
       if (under !== col) {
         const tasks = room.tasks.filter((t) => lane[t.status] === under)
@@ -340,7 +345,8 @@ export function Kanban({
   const done = room.tasks.filter((t) => t.status === 'complete').length
   const bar = room.tasks.length ? Math.round((12 * done) / room.tasks.length) : 0
   const attention = room.work ? insights(room.tasks, room.work).length : 0
-  const { n, first, w } = layout(width, col)
+  const { n, first, w } = layout(width, col, nav.first)
+  nav.first = first
   const h = rows >= 30 ? 7 : rows >= 22 ? 5 : rows >= 17 ? 4 : 3
   const feed = rows >= 28 ? 6 : rows >= 20 ? 5 : rows >= 16 ? 3 : 1
   const title = rows >= 24 ? 3 : 1
