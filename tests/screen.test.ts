@@ -2,8 +2,21 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToString } from 'ink'
-import { Room, Screen, completions } from '../src/ui.js'
+import { Room, Screen, completions, message } from '../src/ui.js'
+import { accent } from '../src/participants.js'
+import { all } from '../src/profile.js'
 import { stripVTControlCharacters } from 'node:util'
+
+test('agent rails and compact diff headings use the sender’s accent', () => {
+  for (const agent of all) {
+    const row = { label: '@' + agent + ' → @you', text: 'Ready', time: new Date().toISOString() }
+    const lines = message(row, 80, [])
+    assert.equal(lines[1].rail, accent[agent])
+    assert.equal(lines.at(-1)?.endRail, accent[agent])
+    const diff = message({ ...row, label: '@' + agent + ' diff', text: '+ok' }, 80, [], true)
+    assert.equal(diff[0].color, accent[agent])
+  }
+})
 
 function fixture() {
   const session = {

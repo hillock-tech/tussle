@@ -382,14 +382,15 @@ type Line = {
   rail?: string
 }
 let cached = new WeakMap<Row, { width: number; text: string; label: string; lines: Line[] }>()
-function message(row: Row, width: number, tasks: Room['tasks'], compact = false) {
+export function message(row: Row, width: number, tasks: Room['tasks'], compact = false) {
   const key = compact ? -width : width
   const rendered = presentRow(row, tasks)
   const hit = cached.get(row)
   if (hit?.text === rendered && hit.width === key && hit.label === row.label) return hit.lines
+  const sender = all.find((agent) => row.label.startsWith('@' + agent))
   if (compact && row.label.endsWith(' diff')) {
     const { summary, preview } = compactDiff(clean(redact(row.text)))
-    const color = row.label.startsWith('@claude') ? accent.claude : accent.codex
+    const color = accent[sender ?? 'both']
     const lines = [displayLabel(row.label) + '  ' + summary + '  ·  /diffs', ...preview].map(
       (text, i): Line => ({
         text,
@@ -405,15 +406,13 @@ function message(row: Row, width: number, tasks: Room['tasks'], compact = false)
   const error = /error/i.test(label)
   const color = error
     ? undefined
-    : label.startsWith('@claude')
-      ? accent.claude
-      : label.startsWith('@codex')
-        ? accent.codex
-        : label.startsWith('@you')
-          ? accent.you
-          : label.startsWith('@tussle')
-            ? accent.tussle
-            : accent.both
+    : sender
+      ? accent[sender]
+      : label.startsWith('@you')
+        ? accent.you
+        : label.startsWith('@tussle')
+          ? accent.tussle
+          : accent.both
   const text = clean(redact(rendered).replaceAll('\r\n', '\n')).replaceAll('\t', '    ')
   const reply = /^@(claude|codex|antigravity) → @you$/.test(label)
   const body = reply ? markdown(text, width - 2, compact) : text
