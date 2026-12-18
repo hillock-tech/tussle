@@ -1,4 +1,4 @@
-<h1 align="center">Tussle</h1>
+<h1 align="center"><img src="docs/media/logo.svg" alt="Tussle" width="384" height="96"></h1>
 
 <p align="center"><strong>Claude Code and Codex in one terminal.</strong><br>
 Give them a shared goal, watch them review each other’s work, and settle the calls that need you.</p>
