@@ -44,6 +44,21 @@ export function unfinished(t: Task, tasks: Task[]) {
     ) ?? []
   )
 }
+function applyReport(d: Details, report?: Progress) {
+  if (report?.checked) {
+    if (report.checked.some((n) => n > d.criteria.length)) throw Error('Unknown criterion number.')
+    d.checked = [...new Set(report.checked)]
+  }
+  if (report?.artifact) {
+    const item = { kind: report.artifact.kind, ref: metadata(report.artifact.ref) }
+    if (/[?#].*=|:\/\/[^/]*@/.test(item.ref)) throw Error('Remove URL credentials and query parameters.')
+    if (!d.artifacts.some((v) => v.ref === item.ref && v.kind === item.kind)) {
+      if (d.artifacts.length >= 24) throw Error('Too many artifacts.')
+      d.artifacts.push(item)
+    }
+  }
+}
+
 export class Tasks {
   constructor(
     private db: DatabaseSync,
@@ -148,7 +163,9 @@ export class Tasks {
     if (!actions.includes(action)) throw Error('Invalid task action.')
     if (action === 'request_changes' && !note) throw Error('Explain the requested changes.')
     if (report) progress.parse(report)
-    if (report && action !== 'progress') throw Error('Use progress for a report.')
+    if (report && action !== 'progress' && action !== 'submit') throw Error('Use progress or submit for a report.')
+    if (action === 'submit' && report?.state && report.state !== 'working')
+      throw Error('Submit only working tasks. Use progress to report waiting or paused.')
     return this.change(a, action, id, note === undefined ? '' : metadata(note), (t, tasks) => {
       const d = t.details!
       if (action === 'progress' || action === 'complete') {
@@ -163,25 +180,14 @@ export class Tasks {
           d.state = 'working'
           return
         }
-        if (report?.checked) {
-          if (report.checked.some((n) => n > d.criteria.length)) throw Error('Unknown criterion number.')
-          d.checked = [...new Set(report.checked)]
-        }
-        if (report?.artifact) {
-          const item = { kind: report.artifact.kind, ref: metadata(report.artifact.ref) }
-          if (/[?#].*=|:\/\/[^/]*@/.test(item.ref))
-            throw Error('Remove URL credentials and query parameters.')
-          if (!d.artifacts.some((v) => v.ref === item.ref && v.kind === item.kind)) {
-            if (d.artifacts.length >= 24) throw Error('Too many artifacts.')
-            d.artifacts.push(item)
-          }
-        }
+        applyReport(d, report)
         d.revising = t.status === 'changes'
         d.state = report?.state ?? 'working'
         if (d.state !== 'working' && !note) throw Error('Explain why work is waiting or paused.')
       } else if (action === 'submit') {
         if (t.owner !== a || !['claimed', 'changes'].includes(t.status))
           throw Error('Only the owner may submit a claimed or revised task.')
+        applyReport(d, report)
         d.state = 'working'
         d.revising = false
         t.status = 'review'
@@ -250,7 +256,7 @@ export class Tasks {
     ),
     tool(
       'update_task',
-      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact (kind and short ref, never content or private links). Explain waiting or paused in note. Submit for independent review. Peer may approve or request_changes with a note. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
+      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact (kind and short ref, never content or private links). Explain waiting or paused in note. Submit for independent review; submit also accepts a report. Peer may approve or request_changes with a note. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
       z.strictObject({ id, action: z.enum(actions), note: text.optional(), report: progress.optional() }),
       (actor, p) => this.update(actor, p.id, p.action, p.note, p.report),
     ),

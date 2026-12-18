@@ -24,6 +24,22 @@ function fixture(t: test.TestContext) {
   const separate = new Tasks(db, 'different', () => assert.fail())
   return { tasks, peer, separate, blocked }
 }
+test('submit accepts a report so owners skip the separate progress call', (t) => {
+  const { tasks } = fixture(t)
+  const { id } = tasks.create('claude', 'Ship it', ['tests pass', 'docs updated'])
+  tasks.claim('claude', id)
+  assert.throws(() => tasks.update('claude', id, 'submit', 'x', { state: 'paused' }), /working tasks/)
+  assert.throws(() => tasks.update('claude', id, 'claim' as any, undefined, { checked: [1] }), /Invalid/)
+  const t1 = tasks.update('claude', id, 'submit', 'done', {
+    checked: [1, 2],
+    artifact: { kind: 'commit', ref: 'abc1234' },
+  })
+  assert.equal(t1.status, 'review')
+  assert.deepEqual(t1.details!.checked, [1, 2])
+  assert.deepEqual(t1.details!.artifacts, [{ kind: 'commit', ref: 'abc1234' }])
+  assert.throws(() => tasks.update('codex', id, 'approve', 'ok', { checked: [1] }), /progress or submit/)
+})
+
 test('claims have one owner across connections, review is independent and scoped to the session', (t) => {
   const { tasks, peer, separate } = fixture(t)
   const { id, owner } = tasks.create('claude', 'Add a parser test')
