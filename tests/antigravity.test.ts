@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Antigravity } from '../src/antigravity.js'
+import type { Events } from '../src/agent.js'
+
+const fake = fileURLToPath(new URL('./fake-agy.mjs', import.meta.url))
+
+function harness(approve = true) {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-'))
+  const trace = join(dir, 'trace')
+  const shown: [string, string][] = []
+  const asked: string[] = []
+  const saved: string[] = []
+  let idle: () => void = () => {}
+  const events: Events = {
+    save: (id) => saved.push(id),
+    log: () => {},
+    show: (kind, text) => {
+      shown.push([kind, text])
+      if (kind === 'status' && text === 'idle') idle()
+    },
+    approve: async (text) => {
+      asked.push(text)
+      return approve
+    },
+  }
+  const bot = new Antigravity(
+    { binary: process.execPath, args: [fake], env: { ...process.env, FAKE_AGY_TRACE: trace } } as any,
+    dir,
+    events,
+  )
+  const turn = (text: string) =>
+    new Promise<void>((resolve, reject) => {
+      idle = resolve
+      bot.send(text).catch(reject)
+    })
+  const sent = () =>
+    readFileSync(trace, 'utf8')
+      .split('\n')
+      .filter((l) => l.startsWith('in '))
+      .map((l) => JSON.parse(l.slice(3)))
+  const text = () =>
+    shown
+      .filter(([k]) => k === 'delta')
+      .map(([, t]) => t)
+      .join('')
+  return { bot, shown, asked, saved, turn, sent, text }
+}
+
+test('starts a session with the Tussle MCP server and runs a turn', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  h.bot.mcp = { url: 'http://127.0.0.1:1/mcp', token: 'abc' }
+  await h.bot.start()
+  assert.equal(h.bot.sessionId, 'agy-session')
+  assert.deepEqual(h.bot.models, ['gemini-4-neon', 'gemini-4-carbon'])
+  assert.equal(h.bot.model, 'gemini-4-neon')
+  assert.equal(h.bot.effort, 'high')
+  assert.deepEqual(h.bot.effortChoices.get('gemini-4-carbon'), ['low', 'high'])
+  await h.turn('hello')
+  assert.equal(h.text(), 'echo:hello')
+  assert.ok(h.bot.commands.includes('/compact'))
+  const calls = h.sent()
+  const session = calls.find((m) => m.method === 'session/new')
+  assert.deepEqual(session.params.mcpServers, [
+    {
+      type: 'http',
+      name: 'tussle',
+      url: 'http://127.0.0.1:1/mcp',
+      headers: [{ name: 'Authorization', value: 'Bearer abc' }],
+    },
+  ])
+  const init = calls.find((m) => m.method === 'initialize')
+  assert.deepEqual(init.params.clientCapabilities, {
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+  })
+  // Rules ride on the first prompt only.
+  const prompts = calls.filter((m) => m.method === 'session/prompt').map((m) => m.params.prompt[0].text)
+  assert.match(prompts[0], /tussle MCP tools/)
+  await h.turn('again')
+  const second = h.sent().filter((m) => m.method === 'session/prompt')[1].params.prompt[0].text
+  assert.equal(second, 'again')
+  assert.ok(h.saved.includes('agy-session'))
+})
+
+test('edits go through Tussle approval and only one-time permission is granted', async (t) => {
+  const yes = harness(true)
+  t.after(() => yes.bot.stop())
+  await yes.bot.start()
+  await yes.turn('please edit')
+  assert.equal(yes.asked.length, 1)
+  assert.match(yes.asked[0], /Edit notes.txt/)
+  assert.match(yes.asked[0], /\+\+\+ notes.txt\n\+hi/)
+  assert.match(yes.text(), /allowed$/)
+  const answer = yes.sent().find((m) => m.id === 1001 && !m.method)
+  assert.equal(answer.result.outcome.optionId, 'yes')
+
+  const no = harness(false)
+  t.after(() => no.bot.stop())
+  await no.bot.start()
+  await no.turn('please edit')
+  assert.match(no.text(), /denied$/)
+  assert.equal(no.sent().find((m) => m.id === 1001 && !m.method).result.outcome.optionId, 'no')
+})
+
+test('model and effort changes apply before the next prompt', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  await h.bot.start()
+  h.bot.nextModel = 'gemini-4-carbon'
+  h.bot.nextEffort = 'low'
+  await h.turn('hi')
+  assert.equal(h.bot.model, 'gemini-4-carbon')
+  assert.equal(h.bot.effort, 'low')
+  assert.equal(h.bot.nextModel, undefined)
+  const set = h.sent().filter((m) => m.method === 'session/set_config_option')
+  assert.deepEqual(
+    set.map((m) => [m.params.configId, m.params.value]),
+    [
+      ['model', 'gemini-4-carbon'],
+      ['thought_level', 'low'],
+    ],
+  )
+})
+
+test('text sent mid-turn waits, and interrupt cancels the turn', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  await h.bot.start()
+  const done = h.turn('slow one')
+  await h.bot.send('follow up')
+  await done
+  await new Promise<void>((resolve) => {
+    const check = () => (h.text().includes('echo:follow up') ? resolve() : setTimeout(check, 10))
+    check()
+  })
+  assert.equal(h.text(), 'echo:slow oneecho:follow up')
+
+  const cancelled = h.turn('slow two')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await h.bot.interrupt()
+  await cancelled
+  assert.ok(h.sent().some((m) => m.method === 'session/cancel'))
+})
+
+test('resume restores the session without replaying history', async (t) => {
+  const h = harness()
+  t.after(() => h.bot.stop())
+  await h.bot.resume('earlier')
+  assert.equal(h.bot.sessionId, 'earlier')
+  assert.ok(h.sent().some((m) => m.method === 'session/resume' && m.params.sessionId === 'earlier'))
+  await h.turn('next')
+  assert.equal(h.sent().find((m) => m.method === 'session/prompt').params.prompt[0].text, 'next')
+})
