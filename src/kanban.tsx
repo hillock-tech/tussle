@@ -10,6 +10,7 @@ import { next } from './roster.js'
 import type { Room } from './ui.js'
 import type { Task } from './tasks.js'
 import { wheelDelta } from './input.js'
+import { peerMessages } from './board.js'
 
 const blue = '#64b5ff',
   purple = '#be9bff',
@@ -28,7 +29,6 @@ const clean = (s: string) =>
     .trim()
 const clock = (time: string) => new Date(time).toTimeString().slice(0, 5)
 const number = (room: Room, t: Task) => '#' + String(room.tasks.indexOf(t) + 1).padStart(2, '0')
-const messages = (room: Room) => room.rows.filter((r) => /^@(claude|codex|antigravity) → @(claude|codex|antigravity)$/.test(r.label))
 type Panel = 'activity' | 'task' | 'agents' | 'feed' | 'decisions'
 // Visible columns for this width. The window stays put while the selected column
 // is inside it, so wheeling over a lane never shifts the lanes under the pointer.
@@ -181,7 +181,7 @@ function details(room: Room, nav: BoardNav, width: number) {
     for (const d of room.decisions.slice().reverse()) add(d)
     if (!room.decisions.length) add('No decisions yet.', grey)
   } else {
-    const related = messages(room).filter(
+    const related = peerMessages(room).filter(
       (r) => !task || r.text.toLowerCase().includes(task.id.slice(0, 8).toLowerCase()),
     )
     if (task) {
@@ -356,7 +356,7 @@ export function Kanban({
   const middle = rows - h - feed - title - 1
   const cardHeight = middle >= 7 ? 5 : 4
   const slots = Math.max(1, Math.floor((middle - 1) / cardHeight))
-  const recent = messages(room).slice(-Math.max(1, feed - 3))
+  const recent = peerMessages(room).slice(-Math.max(1, feed - 3))
   const panel = nav.panel ? details(room, nav, width - 4) : []
   const start = Math.min(nav.scroll, Math.max(0, panel.length - (rows < 11 ? rows - 2 : rows - 5)))
   const footer = exit

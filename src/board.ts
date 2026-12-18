@@ -18,6 +18,12 @@ const plain = (s: string) =>
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
     .trim()
 
+export function peerMessages(room: Room) {
+  return room.rows.filter((row) =>
+    /^@(claude|codex|antigravity) → @(claude|codex|antigravity)(?: · note)?$/.test(row.label),
+  )
+}
+
 export function board(room: Room, width: number) {
   const rows: { text: string; color?: string; heading: true }[] = []
   function add(text: string, color?: string) {
@@ -93,10 +99,7 @@ export function board(room: Room, width: number) {
     }
   }
   if (room.view !== 'agents') delegates()
-  const handoffs = room.rows
-    .filter((row) => /^@(claude|codex|antigravity) → @(claude|codex|antigravity)$/.test(row.label))
-    .slice(-5)
-    .reverse()
+  const handoffs = peerMessages(room).slice(-5).reverse()
   section('PEER MESSAGES   ' + (room.collaboration?.paused() ? 'paused' : 'live'))
   if (!handoffs.length) add('No messages exchanged yet.', colors.muted)
   for (const r of handoffs)

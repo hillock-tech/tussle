@@ -143,6 +143,16 @@ test('compact tool groups stop at peer messages, errors, replies and diffs', () 
   assert.match(render(100, 40), /Read/)
 })
 
+test('round notes appear in live collaboration and message history without duplicating chat', () => {
+  const { room, render } = fixture()
+  room.add('@antigravity → @claude · note', 'Checked the release')
+  assert.doesNotMatch(render(), /Checked the release/)
+  room.view = 'board'
+  assert.match(render(120, 36), /@antigravity → @claude · note.*Checked the release/)
+  room.nav.input(room, 'm', 35, 120)
+  assert.match(render(120, 36), /Checked the release/)
+})
+
 test('board shows owner, next reviewer, blockers, subagents, handoffs and decisions', () => {
   const { room, render } = fixture()
   room.view = 'board'
