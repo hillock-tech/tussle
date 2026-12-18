@@ -126,6 +126,8 @@ For a joint document review, try `@all Review this document independently, inclu
 
 A task has one owner. The next active agent reviews it, and any other agent can approve or request changes. **Approved** records the review. **Done** means the owner also reported the outcome and satisfied the recorded checklist and dependencies. Press **Enter** on a card for its criteria, artifacts, observations and review history. Press **Esc**, then **U** to see what triggered each agent’s recent actions and which reviews are pending.
 
+Agents can request only the cards that changed since their last read. In a [scripted benchmark](docs/board-benchmark.md), incremental reads moved 70–74% fewer board-read bytes on a ten-card board and more bytes on an empty one. The test calls no model and measures neither token costs nor task quality.
+
 ### Settle a disagreement
 
 After two rounds of requested changes, Tussle pauses work and shows the owner’s proposal alongside the reviewer’s objection. In the demo, you decide what the arrow keys should do at the ends of the list.
@@ -160,7 +162,7 @@ Tussle starts Claude through Anthropic’s Agent SDK, Codex through its app serv
 
 ## Troubleshooting
 
-**How do I upgrade?** Run `npm install -g tussle@latest`.
+**How do I upgrade?** Before opening an older workspace with 0.3.0, stop Tussle and back up its private `.tussle/` folder. The [board migration](docs/board-benchmark.md#existing-databases-and-retention) keeps only the latest 128 events and 32 reviews per task. Run `npm install -g tussle@latest`.
 
 **“needs a verified plan login.”** Run `tussle profiles` to see which agent is missing a login. Sign in with that agent's own CLI, then run `tussle` again. API keys don't count. A session still starts without one agent if two others are signed in.
 
@@ -182,10 +184,6 @@ Tussle starts Claude through Anthropic’s Agent SDK, Codex through its app serv
 
 ## Roadmap
 
-None of these are in a release yet.
-
-- **Lower coordination overhead.** Incremental board reads and targeted wake-ups are merged on `main` ([#2](https://github.com/hillock-tech/tussle/issues/2)). In a [synthetic test](docs/board-benchmark.md) with scripted agents, incremental reads moved about 70–74% fewer bytes on a ten-card board and more bytes on an empty one. The test calls no model, so it says nothing about token bills or task quality.
-- **Clearer `tussle --help`.** Practical examples and help for each subcommand, merged on `main` ([#3](https://github.com/hillock-tech/tussle/issues/3)).
 - **A public benchmark run.** One hard Terminal-Bench 2.0 task, with the result published whether it passes or fails ([#4](https://github.com/hillock-tech/tussle/issues/4)).
 - **Subscription-aware allocation.** Assign work with each plan’s remaining capacity in mind ([#5](https://github.com/hillock-tech/tussle/issues/5)).
 
