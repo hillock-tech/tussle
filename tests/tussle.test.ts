@@ -43,6 +43,15 @@ test('profiles, alias validation and secrets', () => {
   assert.throws(() => fromWords('ANTHROPIC_AUTH_TOKEN=x claude'))
   assert.throws(() => fromWords('codex; echo hello'))
   assert(!redact('Bearer abcdefghijklmnop').includes('abcdefgh'))
+  for (const sample of [
+    'ya29.a0AfH6SMBx1234567890',
+    '1//0gAbCdEfGhIjKlMnOpQr',
+    'AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3nam',
+    'GOCSPX-1234567890abcdef',
+  ]) {
+    assert.equal(redact('leaked ' + sample + ' here'), 'leaked [redacted] here')
+  }
+  assert.equal(redact('path/1//short/segment'), 'path/1//short/segment')
 })
 test('routing and completion', () => {
   assert.deepEqual(route('@codex go', 'both'), { targets: ['codex'], text: 'go' })

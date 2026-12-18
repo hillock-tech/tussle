@@ -56,6 +56,10 @@ export const redact = (s: string) =>
       /(?:Bearer\s+|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA|eyJ)[\w./+=-]{8,}/gi,
       '[redacted]',
     )
+    .replace(
+      /(?:(?<![\w-])(?:ya29\.[\w.-]{12,}|AIza[0-9A-Za-z_-]{16,}|GOCSPX-[0-9A-Za-z_-]{12,})|(?<![\w/])1\/\/[0-9A-Za-z_-]{12,})/g,
+      '[redacted]',
+    )
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, '[redacted]')
     .replace(/(https?:\/\/)[^/\s@]+@/g, '$1[redacted]@')
 export function prepare(p: Profile) {
