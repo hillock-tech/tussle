@@ -4,9 +4,16 @@
 Give them a shared goal, watch them review each other’s work, and settle the calls that need you.</p>
 
 <p align="center">
+  <a href="https://github.com/hillock-tech/tussle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hillock-tech/tussle/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Node.js 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-3c873a">
+  <img alt="macOS and Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-555">
+</p>
+
+<p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#one-conversation-two-contexts">How it works</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="docs/guide.md">Full guide</a>
 </p>
 
@@ -15,16 +22,28 @@ Give them a shared goal, watch them review each other’s work, and settle the c
 <p align="center"><em>18-second simulated session rendered with Tussle’s terminal UI.</em><br>
 Still frames &nbsp; <a href="docs/media/chat.png">Chat</a> · <a href="docs/media/board.png">Board</a> · <a href="docs/media/decision.png">Decision</a></p>
 
+**Tussle is for developers who already use Claude Code and Codex** and want a second opinion built into the work: one agent builds, the other reviews, and you only step in when they disagree.
+
+- **One prompt, two agents.** Send to Both, or address one with `@claude` or `@codex`. One agent reports back, so you read one answer.
+- **A shared task board.** Every task has an owner, a checklist and an independent reviewer. Done means reviewed and verified.
+- **Separate branches.** In a Git repo, each agent works in its own worktree. `/preview` shows each diff and whether the two branches merge cleanly.
+- **You settle disagreements.** After two rounds of requested changes, Tussle stops and asks you to decide.
+- **Pick up where you left off.** `tussle -c` reopens both conversations, the board and the decisions.
+
 ## Quick start
 
-You'll need **Node.js 22.13+**, macOS or Linux, and working plan logins for both Claude Code and Codex. Run these commands from the Tussle source checkout.
+You'll need **Node.js 22.13+**, macOS or Linux, Git, and plan logins for both Claude Code and Codex. API keys aren't supported.
 
 ```sh
+git clone https://github.com/hillock-tech/tussle.git
+cd tussle
 npm ci
 npm run build
 npm link
 tussle profiles
 ```
+
+`tussle profiles` lists each agent's binary, version and login. Both need a verified plan login before a session starts.
 
 In a trusted project directory, run `tussle`. Try giving **Both** a specific goal and a way to divide it.
 
@@ -36,7 +55,7 @@ happens when the results change. Claim tasks and review each other’s work.
 Press **Ctrl+B** to watch the board. You can keep typing there. When you come back later, run `tussle -c` in the same directory to reopen both sessions.
 
 > **Before you start**  
-> In a Git repo with a commit, each agent gets a separate branch and worktree starting at HEAD. Uncommitted changes stay in your original checkout. Without a commit, both agents edit the same files. The header shows which mode you're in, and chat warns you when uncommitted changes are left out. Use `/paths` to see exactly where they’re working and `/preview` to compare each agent’s branch with where it started.
+> In a Git repo with a commit, each agent gets a separate branch and worktree starting at HEAD. Uncommitted changes stay in your original checkout. Without a commit, both agents edit the same files. The header shows which mode you're in, and chat warns you when uncommitted changes are left out. Use `/paths` to see exactly where they’re working. `/preview` compares each agent’s branch with where it started, counts untracked files and checks whether the committed branches merge cleanly.
 
 ## One conversation, two contexts
 
@@ -108,14 +127,35 @@ Tussle starts Claude through Anthropic’s Agent SDK and Codex through its app s
 - **Storage.** Sessions, decisions, worktrees and redacted logs live under `.tussle/` in the launch directory. Treat that folder as private. Claude and Codex still communicate with their respective services. Tussle threads can appear in Codex’s own session list under the same profile.
 - **Git.** Git commands follow ordinary shell permissions. Auto can approve pulls, merges and pushes on both user and peer turns.
 
-## Development
+## Troubleshooting
+
+**“needs a verified plan login.”** Run `tussle profiles` to see which agent is missing a login. Sign in with that agent's own CLI, then run `tussle` again. API keys don't count.
+
+**Both agents edit the same files.** You're in a shared directory: the folder isn't a Git repo or has no commit yet. Make a first commit, then start a new pair with `tussle --new`. `tussle -c` reopens the old shared pair.
+
+**An agent can't see my latest edits.** Worktrees start at your last commit. Commit the changes, then start a new pair. The warning in chat names this case.
+
+**Agents stopped talking to each other.** Messaging is paused. Type `/resume`. `/bell` pauses it again.
+
+**A task is stuck in review.** Press **Ctrl+B**, then **Esc** and **U** to see pending reviews. `/reconcile` asks idle agents to check the board.
+
+**“Open tussle in an interactive terminal.”** Tussle needs a TTY. Run it directly in your terminal, not through a pipe or a script.
+
+## Contributing
 
 ```sh
+npm ci
+npm test        # typechecks src, tests and checks, then runs the tests
 npm run build
-npm test
 npx tsx checks/composer.ts
 ```
 
-The tests use fake agents. The terminal check also needs tmux. [Live checks](docs/guide.md#checks) use real plan capacity.
+The tests use fake agents and don't use plan capacity. The terminal check also needs tmux. [Live checks](docs/guide.md#checks) use real plan capacity, so run them only when you change an agent adapter. CI runs `npm test`, the build and a package dry run on macOS and Linux for each push to main and each pull request.
+
+Please open an issue before a large change. Keep pull requests to one change with a test.
+
+## License
+
+No license has been chosen yet, so all rights are reserved.
 
 Tussle is an independent project. It is not affiliated with Anthropic or OpenAI.
