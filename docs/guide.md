@@ -115,7 +115,9 @@ Press Enter on a card to inspect the evidence.
 
 Agents select tasks by claiming them or posting progress. The selection clears at idle. When an agent uses a tool or produces a diff without selecting a task, Tussle creates a card in **In Progress**. Further events in that turn stay together until the agent selects a task or goes idle. Idle automatic cards show **Recorded** and do not trigger stale-work reminders or count as completed work. Resuming a session converts old untracked groups into cards once. Press Esc then U or use `/activity` to see them. Tussle records counts, tool names and timestamps without copying tool arguments onto cards.
 
-After 15 seconds with both agents idle, a new review, revision request or approval can trigger a reminder. Each agent gets at most one automatic reminder between user prompts. Interrupting, denying a request, a blocked review or `/bell` cancels outstanding reminders. Resuming a saved session alone never starts a reminder. The board flags 15 minutes without progress on claimed work. Use `/reconcile` to request a check manually. Waiting and paused work stays on hold. Reminders are model turns and use plan capacity.
+Submitting a task wakes its reviewer. A request for changes or approval wakes its owner to revise or verify completion. Finishing the last dependency wakes the owner of newly actionable work. Busy recipients get their follow-ups when idle. Resuming a saved session recovers pending work. These turns use plan capacity.
+
+Routine reminders for 15 minutes without progress are limited to one per agent between user prompts. This limit does not affect new task transitions. Interrupting, denying a request, a blocked review or `/bell` cancels queued follow-ups. Waiting and paused work stays on hold. Use `/reconcile` to request a check manually.
 
 Try `@both Break down the search fix into tasks. Claude, own the UI. Codex, own the tests. Delegate independent investigation to native subagents and review each other’s work.`
 

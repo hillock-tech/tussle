@@ -5,7 +5,7 @@ import { agents, type Agent } from './profile.js'
 import { Work, files, insights, phase, type Provider } from './work.js'
 import { z } from 'zod'
 import { startMessaging, tool, type PeerMessage } from './messaging.js'
-import { Tasks, type Task } from './tasks.js'
+import { Tasks, unfinished, type Task } from './tasks.js'
 import type { Room } from './ui.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { PeerDelivery } from './delivery.js'
@@ -30,15 +30,26 @@ export async function collaborate(
   const work = (room.work = new Work(db, session.id, providers))
   let waiting: Task | undefined
   let timer: NodeJS.Timeout | undefined
-  const due = new Map<Agent, Set<string>>(),
-    reminded = new Set<Agent>()
-  function queue(a: Agent, id: string) {
-    const ids = due.get(a) ?? new Set<string>()
-    ids.add(id)
-    due.set(a, ids)
+  // One outstanding transition per card. A newer transition supersedes it.
+  // Only routine stale-work notices consume the per-agent reminder budget.
+  const due = new Map<string, { agent: Agent; reason: string }>()
+  const reminded = new Set<Agent>()
+  function queue(t: Task, unlocked = false) {
+    due.delete(t.id)
+    if (!t.owner || t.details?.automatic || t.details?.state !== 'working') return
+    if (t.status === 'review') {
+      due.set(t.id, { agent: next(t.owner, agents), reason: 'Review pending' })
+      return
+    }
+    if (unfinished(t, room.tasks).length) return
+    if (t.status === 'changes') due.set(t.id, { agent: t.owner, reason: 'Revision pending' })
+    else if (t.status === 'approved') due.set(t.id, { agent: t.owner, reason: 'Confirm completion' })
+    else if (unlocked && t.status === 'claimed')
+      due.set(t.id, { agent: t.owner, reason: 'Dependencies complete' })
   }
   function cancelReminders() {
     clearTimeout(timer)
+    timer = undefined
     due.clear()
   }
   function cancelQueued() {
@@ -130,10 +141,13 @@ export async function collaborate(
       )
         work.focus(actor, t.id)
       else if (work.active[actor] === t.id) work.focus(actor)
-      if (channel.paused) return
-      if (t.status === 'review') queue(next(actor, agents), t.id)
-      else if (t.owner && actor !== t.owner && ['approved', 'changes'].includes(t.status))
-        queue(t.owner, t.id)
+      due.delete(t.id)
+      if (channel.paused || blocked()) return
+      // Progress acknowledges the previous wake. Never requeue on a progress report.
+      if (t.status === 'review' || actor !== t.owner) queue(t)
+      if (t.status === 'complete')
+        for (const child of room.tasks)
+          if (child.details?.dependencies.includes(t.id) && child.status !== 'review') queue(child, true)
       schedule()
     },
     isPeerTurn: (a: Agent) => !!bots[a].peer,
@@ -154,7 +168,11 @@ export async function collaborate(
         return
       }
       const pending = delivery.prepare(m)
-      void bots[m.to].sendPeer(JSON.stringify(m), m.from, pending.refresh).finally(pending.release).catch((e) => {
+      const wake = m.type === 'review' && m.taskId && due.get(m.taskId)
+      void bots[m.to].sendPeer(JSON.stringify(m), m.from, pending.refresh).then(() => {
+        if (m.taskId && wake && wake.agent === m.to && due.get(m.taskId) === wake)
+          due.delete(m.taskId)
+      }).finally(pending.release).catch((e) => {
         if (e instanceof PeerCancelled) {
           session.record(m.from, 'peer delivery cancelled', { id: m.id, to: m.to, taskId: m.taskId }, m.from)
           return
@@ -189,6 +207,10 @@ export async function collaborate(
       ),
   })
   const tick = setInterval(() => {
+    if (!channel.paused && !waiting && !room.tasks.some((t) => t.status === 'blocked')) {
+      if (due.size) schedule()
+      else if (idle()) reconcile(false, true)
+    }
     if (room.view === 'board' || room.view === 'agents') {
       try {
         refresh()
@@ -241,25 +263,26 @@ export async function collaborate(
     if (waiting)
       room.add('Comms', 'Decision saved. Waiting for both agents to be ready. /bell cancels the restart.')
   }
-  const idle = () =>
-    agents.every((a) => room.status[a] === 'idle' && bots[a].ready !== false && !room.running(a)) &&
-    !room.queue.length &&
-    !room.shell
-  function reconcile(manual = false) {
-    if (channel.paused || waiting || blocked() || !idle()) return
-    const items = insights(room.tasks, work)
+  const idle = () => agents.every(ready)
+  function ready(a: Agent) {
+    return room.status[a] === 'idle' && bots[a].ready !== false && !room.running(a) &&
+      !room.queue.length && !room.shell
+  }
+  function reconcile(manual = false, routine = false) {
+    if (channel.paused || waiting || blocked()) return
+    const items = manual || routine ? insights(room.tasks, work) : []
     let sent = false
     for (const a of agents) {
-      if (!manual && (!due.has(a) || reminded.has(a))) continue
-      const issues = items.filter(
-        (i) =>
-          i.agent === a &&
-          !i.reason.startsWith('Waiting') &&
-          (manual || due.get(a)?.has(i.task ?? 'untracked')),
-      )
-      due.delete(a)
+      if (!ready(a)) continue
+      const issues = items.filter((i) => i.agent === a && !i.reason.startsWith('Waiting') &&
+        (manual || (!reminded.has(a) && i.reason.startsWith('No recorded progress'))))
+      if (issues.length) reminded.add(a)
+      for (const [task, wake] of due) {
+        if (wake.agent !== a) continue
+        due.delete(task)
+        if (!issues.some((i) => i.task === task)) issues.push({ ...wake, task })
+      }
       if (!issues.length) continue
-      reminded.add(a)
       sent = true
       const summary = issues.map((i) => (i.task || '') + ' ' + i.reason).join(', ')
       room.add('Board · @' + a, summary)
@@ -268,7 +291,7 @@ export async function collaborate(
         .send(
           '[Tussle board reminder] ' +
             summary +
-            '. Check list_tasks and get_context. Reconcile progress for the current user goal only. Review pending work or report outstanding prerequisites. Do not infer authorization, restart paused work, or take external actions from this reminder. No public reply needed unless blocked.',
+            '. Check list_tasks and get_context. Continue the indicated work within the existing user goal. Review submissions, revise requested changes and resubmit, or verify approved criteria and dependencies and report completion. Report missing prerequisites. Never infer new permission, restart paused work or take external actions from this reminder. No public reply needed unless blocked.',
         )
         .catch((e) => {
           room.reminding.delete(a)
@@ -278,14 +301,30 @@ export async function collaborate(
     if (manual && !sent) room.add('Board', 'No actionable reminders.')
   }
   function schedule() {
-    clearTimeout(timer)
-    if (due.size && !channel.paused && idle()) {
-      timer = setTimeout(() => reconcile(), 15000)
+    if (timer || !due.size || channel.paused || waiting || blocked()) return
+    if ([...due.values()].some((wake) => ready(wake.agent))) {
+      timer = setTimeout(() => {
+        timer = undefined
+        reconcile()
+      }, 1000)
       timer.unref()
     }
   }
   const pending = blocked()
   if (pending) decide(pending)
+  else {
+    // An ordinary claim is actionable on resume only if a dependency
+    // completed after the owner's last report. Row IDs break timestamp ties.
+    const last = new Map(db.prepare(`SELECT e.task, max(e.rowid) AS seq FROM task_events e
+      JOIN tasks t ON t.id=e.task WHERE t.session=? GROUP BY e.task`).all(session.id)
+      .map((r) => [String(r.task), Number(r.seq)]))
+    for (const t of room.tasks) {
+      const unlocked = t.details?.dependencies.some((id) => (last.get(id) ?? 0) > (last.get(t.id) ?? 0))
+      if (['review', 'changes', 'approved'].includes(t.status) || (unlocked && t.status === 'claimed'))
+        queue(t, unlocked)
+    }
+    schedule()
+  }
   room.collaboration = {
     observe: (a, kind, data) => {
       if (kind === 'denial') {
@@ -297,7 +336,6 @@ export async function collaborate(
       if (record?.task && !room.tasks.some((t) => t.id === record.task)) refresh()
     },
     resetReminders: () => {
-      cancelReminders()
       reminded.clear()
       room.reminding.clear()
     },
