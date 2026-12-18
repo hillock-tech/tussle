@@ -84,7 +84,7 @@ export async function collaborate(
         ' revise NOTE     Return it to @' +
         task.owner +
         ' for changes.' +
-        '\nResolving this restarts both agents within the existing goal.',
+        '\nResolving this restarts all agents within the existing goal.',
     )
   }
   const tasks = new Tasks(db, session.id, decide)
@@ -261,7 +261,7 @@ export async function collaborate(
     waiting = task
     deliver()
     if (waiting)
-      room.add('Comms', 'Decision saved. Waiting for both agents to be ready. /bell cancels the restart.')
+      room.add('Comms', 'Decision saved. Waiting for all agents to be ready. /bell cancels the restart.')
   }
   const idle = () => agents.every(ready)
   function ready(a: Agent) {
@@ -416,7 +416,7 @@ export async function collaborate(
           if (waiting || agents.some((a) => room.status[a] === 'working'))
             throw Error('Work is already pending or running.')
           const task = tasks.latestResolution()
-          if (!task) throw Error('No current review decision to continue from. Send a message to Both.')
+          if (!task) throw Error('No current review decision to continue from. Send a message to All.')
           continueWork(task)
           break
         }
@@ -451,7 +451,7 @@ export async function collaborate(
         }
         case '/reconcile':
           if (channel.paused || waiting || blocked() || !idle())
-            throw Error('Reconciliation needs both agents idle, messaging live and no pending decision.')
+            throw Error('Reconciliation needs all agents idle, messaging live and no pending decision.')
           refresh()
           reconcile(true)
           break
