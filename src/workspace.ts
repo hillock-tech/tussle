@@ -4,6 +4,25 @@ import { agents } from './profile.js'
 import type { Store } from './store.js'
 
 const run = promisify(execFile)
+type Session = ReturnType<Store['open']>
+
+async function checkMerge({ paths }: Session) {
+  const options = { timeout: 10000, maxBuffer: 256 * 1024 }
+  try {
+    const heads = await Promise.all(agents.map(async (agent) =>
+      (await run('git', ['rev-parse', '--verify', 'HEAD'], { ...options, cwd: paths[agent] })).stdout.trim(),
+    ))
+    // merge-tree computes a tree without updating either index, worktree or ref.
+    await run('git', ['merge-tree', '--write-tree', '--name-only', ...heads], {
+      ...options, cwd: paths.claude,
+    })
+    return 'Committed heads merge cleanly.'
+  } catch (error: any) {
+    if (error.code === 1 && /^[a-f0-9]{40,64}\n/.test(error.stdout ?? ''))
+      return 'Merge conflicts between committed heads.'
+    return 'Merge check unavailable. Requires git merge-tree --write-tree and related histories.'
+  }
+}
 
 export async function workspacePreview(session: ReturnType<Store['open']>) {
   if (!session.isolated) return 'Shared directory. There are no separate agent branches to compare.'
@@ -16,8 +35,10 @@ export async function workspacePreview(session: ReturnType<Store['open']>) {
         const branch = (await git('branch', '--show-current')) || 'detached HEAD'
         // Sessions created before base tracking have only the current launch HEAD for comparison.
         const base = session.baseCommit ?? (await git('merge-base', session.launchHead!, 'HEAD'))
+        const untracked = await git('ls-files', '--others', '--exclude-standard', '-z', '--', ':/')
+          .then((names) => String(names.split('\0').length - 1), () => 'unavailable')
         const title = agent + ' · ' + branch + ' vs ' + base.slice(0, 10) +
-          (session.baseCommit ? '' : ' (merge base with launch HEAD)')
+          (session.baseCommit ? '' : ' (merge base with launch HEAD)') + ' · Untracked: ' + untracked
         const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative']
         const stat = await git(...args, '--stat=80,50,12', base, '--')
         if (!stat) return title + '\nNo tracked changes.'
@@ -36,5 +57,6 @@ export async function workspacePreview(session: ReturnType<Store['open']>) {
       }
     }),
   )
-  return 'Includes committed and pending tracked changes. Untracked files omitted.\n' + previews.join('\n\n')
+  return (await checkMerge(session)) + ' Merge check excludes pending edits.\n' +
+    'Diffs include committed and pending tracked changes.\n' + previews.join('\n\n')
 }

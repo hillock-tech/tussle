@@ -155,7 +155,9 @@ Tussle stores its database in `.tussle/tussle.db` and private append-only JSONL 
 
 The header shows **Shared directory** or **Separate worktrees**. If your launch checkout has uncommitted or untracked changes when you open a pair, chat shows a warning that the agents can't see them. Commit first if the agents need those changes.
 
-Use `/preview` to compare each agent's branch with the commit it started from. It shows a diff stat and the first 60 lines of the patch for each agent. It includes committed and uncommitted tracked changes and leaves out untracked files. In a shared directory, there are no branches to compare.
+Use `/preview` to compare each worktree with its starting commit. It counts untracked files without displaying their contents. For tracked files it shows a summary and up to 60 lines of committed and pending changes.
+
+The merge check compares only the two committed heads using `git merge-tree --write-tree`. It leaves branches, indexes and working files untouched. Pending edits can still conflict. Older Git versions may show “Merge check unavailable”. In a shared directory there are no branches to compare.
 
 Git commands follow ordinary shell permissions. Auto can approve pulls, merges and pushes, including on peer turns. Claude's existing permissions can allow tools without a prompt. Codex starts read-only with approvals on request.
 

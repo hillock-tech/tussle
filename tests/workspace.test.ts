@@ -48,9 +48,22 @@ test('workspace mode, excluded launch edits and previews across resume', async (
   git(session.paths.claude, 'commit', '-qam', 'edit')
   writeFileSync(join(session.paths.codex, 'file'), 'second edit\n')
   const resumed = open(session.id)
+  writeFileSync(join(session.paths.codex, 'new\nfile'), 'private text')
   assert.equal(resumed.baseCommit, session.baseCommit)
   const preview = await workspacePreview(resumed)
   assert.match(preview, /claude · tussle\/.*\/claude vs .*\+first edit/s)
   assert.match(preview, /codex · tussle\/.*\/codex vs .*\+second edit/s)
   assert.doesNotMatch(preview, /launch only/)
+  assert.match(preview, /Committed heads merge cleanly/)
+  assert.match(preview, /codex · [^\n]+Untracked: 1/)
+  assert.match(preview, /claude · [^\n]+Untracked: 0/)
+  assert.doesNotMatch(preview, /private text/)
+  git(session.paths.codex, 'commit', '-qam', 'conflict')
+  const snapshot = () => [
+    git(root, 'show-ref'),
+    ...Object.values(session.paths).map((cwd) => git(cwd, 'status', '--porcelain')),
+  ]
+  const prior = snapshot()
+  assert.match(await workspacePreview(resumed), /Merge conflicts between committed heads/)
+  assert.deepEqual(snapshot(), prior)
 })
