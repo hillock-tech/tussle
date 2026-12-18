@@ -1,5 +1,6 @@
 import { runShell } from './shell.js'
 import { workspacePreview } from './workspace.js'
+import { commandNames, helpText } from './commands.js'
 import { Settings, SettingsMenu, names, address, handle, displayLabel } from './settings.js'
 import { Participants, accent } from './participants.js'
 import { Decision, decisionHit, buttonRows, type Press } from './decision.js'
@@ -78,46 +79,7 @@ export function completions(draft: string, focus: Focus, bots: Record<Agent, Ada
   if (['/model', '/effort', '/sessions', '/reset', '/link', '/auto', '/new', '/rename'].includes(token))
     return []
   const choices = token.startsWith('/')
-    ? [
-        '/model',
-        '/effort',
-        ...(prefix
-          ? []
-          : [
-              '/help',
-              '/sessions',
-              '/settings',
-              '/new',
-              '/rename',
-              '/link',
-              '/reset',
-              '/auto',
-              '/copy',
-              '/context',
-              '/capabilities',
-              '/artifacts',
-              '/continue',
-              '/handoff',
-              '/paths',
-              '/preview',
-              '/tools',
-              '/diffs',
-              '/board',
-              '/agents',
-              '/chat',
-              '/comms',
-              '/bell',
-              '/resume',
-              '/tasks',
-              '/activity',
-              '/track',
-              '/reconcile',
-              '/decisions',
-              '/resolve',
-              '/quit',
-            ]),
-        ...(target === 'both' ? [] : bots[target].commands),
-      ]
+    ? [...commandNames(!!prefix), ...(target === 'both' ? [] : bots[target].commands)]
     : []
   return [...new Set(choices)].filter((s) => s.startsWith(token) && s !== token).map((s) => prefix + s)
 }
@@ -1006,10 +968,7 @@ export function Screen({
         room.view = line === '/comms' ? 'comms' : 'chat'
         room.update()
       } else if (line === '/help')
-        room.add(
-          'Help',
-          'Use !command to run a local shell command in the launch directory. Esc stops it. ↑↓ recall sent messages in chat. Scroll with the wheel or PgUp/PgDn. Ctrl+T jumps to the top, Ctrl+G to the latest reply. Ctrl+F finds text. Enter finds older matches, ↓ newer, Esc closes. Tab cycles recipients. /settings changes names, colors and activity labels. Both agents work and one reports back. ← on empty input or /sessions picks a pair. /new starts fresh. /rename NAME, /reset AGENT, /link AGENT and /auto on|off manage the session. @ overrides once. / lists commands. ↑↓ select, Tab completes the highlighted suggestion. /paths shows working directories. /preview compares agent worktrees with their starting commit. Ctrl+B or /board shows task progress. /activity shows untracked work. /reconcile asks idle agents to check the board. /agents expands the agent panels. Type on the board to send. Esc focuses cards and I returns to the composer. Enter opens a card, Tab switches agents, M shows messages and D shows decisions. /tools and /diffs toggle full details. Click [Copy] below a message or use /copy for the latest agent reply. Drag over text to copy a selection. /comms shows peer messages, /chat returns. /bell pauses messages, /resume enables them. Resolving a review restarts work. Use /continue to revisit the latest saved decision. Accept the owner’s work or request the reviewer’s changes, or type /resolve followed by your instructions to return it for changes. /tasks and /decisions show progress. /model and /effort select settings for the next turn. /context shows token estimates. /artifacts shows shared sources and readers. /capabilities lists connected MCP tools for both agents. /handoff claude or /handoff codex requests a summary for that agent.',
-        )
+        room.add('Help', helpText)
       else if (line === '/context') {
         room.view = 'chat'
         room.add(
