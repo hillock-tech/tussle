@@ -32,7 +32,10 @@ export function runShell(command: string, update: (text: string, status: string)
     try {
       process.kill(-child.pid, sig)
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e
+      const code = (e as NodeJS.ErrnoException).code
+      // macOS can deny cleanup of a detached process group after its leader exits.
+      if (code === 'EPERM' && (child.exitCode !== null || child.signalCode !== null)) return
+      if (code !== 'ESRCH') throw e
     }
   }
   let force: NodeJS.Timeout | undefined

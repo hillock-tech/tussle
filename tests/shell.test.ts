@@ -26,6 +26,20 @@ test('absolute executables, quotes, shell expansion and streams stay local', asy
     rmSync(dir, { recursive: true, force: true })
   }
 })
+test('denied post-exit group cleanup preserves the shell result', async (t) => {
+  const kill = process.kill.bind(process)
+  let denied = false
+  t.mock.method(process, 'kill', (pid: number, signal: NodeJS.Signals) => {
+    if (pid >= 0 || signal !== 'SIGKILL') return kill(pid, signal)
+    denied = true
+    throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+  })
+  let result = ''
+  await runShell('exit 7', (_, status) => { result = status }).done
+  assert.equal(denied, true)
+  assert.equal(result, 'exit 7')
+})
+
 test('shell strips terminal control codes, masks secrets and limits output', async () => {
   let output = ''
   await runShell("printf '%070000d' 1; printf '\\033[31mBearer abcdefghijklmnop\\033[0m'", (text) => {
