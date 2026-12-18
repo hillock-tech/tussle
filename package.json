@@ -11,12 +11,13 @@
     "check:codex": "tsx checks/codex.ts",
     "build": "tsc && chmod +x dist/cli.js",
     "dev": "tsx src/cli.tsx",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "npm run typecheck && tsx --test tests/*.test.ts",
     "prepack": "npm run build",
     "check:live": "tsx checks/live.ts",
     "check:peers": "tsx checks/peers.ts",
     "check:handoff": "tsx checks/handoff.ts",
-    "check:subagents": "tsx checks/subagents.ts"
+    "check:subagents": "tsx checks/subagents.ts",
+    "typecheck": "tsc -p tsconfig.test.json"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.352",
