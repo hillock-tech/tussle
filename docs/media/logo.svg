@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="384" height="96" viewBox="0 0 384 96" role="img" aria-label="Tussle">
+  <title>Tussle</title>
+  <rect width="384" height="96" rx="20" fill="#101521"/>
+  <path fill="#ff996e" d="M12 18h27l16 16-23 23-11-11 12-12H12z"/>
+  <path fill="#51dcb6" d="M47 18h37v16L54 64v16H37V60l26-26z"/>
+  <g fill="#faf8f2" transform="translate(108 16)">
+    <path d="M0 2h52v14H34v46H18V16H0z"/>
+    <path d="M49 18h15v25q0 8 7 8t8-9V18h15v44H80v-5q-5 7-15 6-16 0-16-19z"/>
+    <path id="s" d="M138 31h-14q-1-5-7-4-5 0-5 3c0 6 27 1 27 18q0 15-21 15-20 0-21-15h14q1 5 8 5 6 0 6-4c0-6-27-1-27-18q0-14 20-14 18 0 20 14z"/>
+    <use xlink:href="#s" x="44"/>
+    <path d="M187 1h15v61h-15z"/>
+    <path fill-rule="evenodd" d="M253 44h-32q1 8 10 8 5 0 7-4h15q-4 15-23 15-24 0-24-23 0-23 24-23 25 0 23 27zm-32-9h17q-1-7-8-7-8 0-9 7z"/>
+  </g>
+</svg>
