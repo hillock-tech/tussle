@@ -22,12 +22,13 @@ export type Provider = {
 
 // Providers can contribute facts, never change task state. Only inspect metadata
 // for explicitly linked relative files. Do not follow links outside a workspace.
-export function files(paths: Pair): Provider {
+export function files(paths: Partial<Pair>): Provider {
   return {
     name: 'Workspace',
     check(kind, ref, agent) {
       if (kind !== 'file') return
       let path = paths[agent]
+      if (!path) return
       for (const part of ref.split('/')) {
         if (!part || ['.', '..', '.tussle', '.git'].includes(part)) return
         path = join(path, part)

@@ -6,11 +6,24 @@ import { parse } from 'shell-quote'
 import type { Interface } from 'node:readline/promises'
 
 export const configPath = homedir() + '/.config/tussle/config.json'
-export const agents = ['claude', 'codex'] as const
-export type Agent = (typeof agents)[number]
+// Every agent Tussle knows how to run, in display order.
+export const all = ['claude', 'codex', 'antigravity'] as const
+export type Agent = (typeof all)[number]
+// The agents in the current session, set by enlist at launch. A missing or signed-out agent leaves the others running.
+export const agents: Agent[] = ['claude', 'codex']
+export function enlist(members: readonly Agent[]) {
+  agents.splice(0, agents.length, ...all.filter((a) => members.includes(a)))
+}
+// Agents recorded in a saved profile pair, in display order.
+export const members = (pair: Partial<Record<Agent, unknown>>) => all.filter((a) => Object.hasOwn(pair, a))
 export type Profile = { binary: string; args: string[]; env: Record<string, string> }
 export type Pair = Record<Agent, string>
-export type Config = Record<Agent, { default: string; profiles: Record<string, Profile> }> & {
+type Entry = { default: string; profiles: Record<string, Profile> }
+// Configs saved before the third agent have no entry for it. config() fills one in.
+export type Config = Record<Exclude<Agent, 'antigravity'>, Entry> & {
+  antigravity?: Entry
+  // Agents turned off in Settings. New sessions start without them.
+  off?: Agent[]
   appearance?: import('./settings.js').Appearance
   repos: Record<string, Partial<Pair>>
 }
@@ -18,10 +31,13 @@ export const expand = (s: string) => s.replace(/^~\//, homedir() + '/')
 function base(binary: string) {
   return { default: 'regular', profiles: { regular: { binary, args: [], env: {} } } }
 }
+export const entry = (c: Config, a: Agent): Entry => c[a] ?? base('agy')
 export function config(): Config {
-  if (!existsSync(configPath)) return { claude: base('claude'), codex: base('codex'), repos: {} }
+  if (!existsSync(configPath))
+    return { claude: base('claude'), codex: base('codex'), antigravity: base('agy'), repos: {} }
   const c = JSON.parse(readFileSync(configPath, 'utf8'))
   c.repos ??= {}
+  c.antigravity ??= base('agy')
   return c
 }
 const forbidden = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTHORIZATION/i
@@ -57,6 +73,9 @@ export function prepare(p: Profile) {
     'CODEX_THREAD_ID',
     'CODEX_SESSION_ID',
     'CODEX_TOOL_CALL_ID',
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_APPLICATION_CREDENTIALS',
   ])
     delete env[key]
   for (const [key, val] of Object.entries(p.env)) {
@@ -66,19 +85,25 @@ export function prepare(p: Profile) {
   return { binary: expand(p.binary), args: p.args, env }
 }
 export function profile(agent: Agent, name: string, c = config()) {
-  const p = c[agent].profiles[name]
+  const p = entry(c, agent).profiles[name]
   if (!p) throw Error('Unknown ' + agent + ' profile ' + name)
   return prepare(p)
 }
 export type Launch = ReturnType<typeof prepare>
-export function select(c: Config, roots: string[], flags: Partial<Pair>, previous?: Pair) {
+export function select(
+  c: Config,
+  roots: string[],
+  flags: Partial<Pair>,
+  previous?: Partial<Pair>,
+  chosen: readonly Agent[] = agents,
+) {
   const repo = roots
     .map((root) => Object.entries(c.repos).find(([path]) => resolve(expand(path)) === root)?.[1])
     .find(Boolean)
   const pair = {} as Pair,
     overrides: string[] = []
-  for (const a of agents) {
-    const selected = flags[a] ?? repo?.[a] ?? previous?.[a] ?? c[a].default
+  for (const a of chosen) {
+    const selected = flags[a] ?? repo?.[a] ?? previous?.[a] ?? entry(c, a).default
     profile(a, selected, c)
     pair[a] = selected
     if (flags[a] && repo?.[a] && selected !== repo[a]) overrides.push(a + ' ' + repo[a] + ' → ' + selected)
@@ -89,7 +114,12 @@ export function inspect(a: Agent, p: Launch) {
   const run = (...args: string[]) =>
     spawnSync(p.binary, [...p.args, ...args], { env: p.env, encoding: 'utf8', timeout: 15000 })
   const version = run('--version').stdout?.trim().split('\n')[0] || 'unavailable'
-  const r = a === 'claude' ? run('auth', 'status') : run('login', 'status')
+  const r =
+    a === 'claude'
+      ? run('auth', 'status')
+      : a === 'antigravity'
+        ? run('login', '--status')
+        : run('login', 'status')
   let login = ''
   if (r.status === 0) {
     if (a === 'claude') {
@@ -101,6 +131,8 @@ export function inspect(a: Agent, p: Launch) {
         (!s.apiKeySource || s.apiKeySource === 'none')
       )
         login = 'Claude ' + s.subscriptionType
+    } else if (a === 'antigravity') {
+      if (/Signed in as .*\(Google OAuth\)/i.test(r.stdout + r.stderr)) login = 'Google'
     } else if (/Logged in using ChatGPT/i.test(r.stdout + r.stderr)) login = 'ChatGPT'
   }
   return { version, login }
@@ -123,10 +155,10 @@ export function fromWords(line: string): Profile {
   return p
 }
 export async function add(c: Config, rl: Interface) {
-  const a = (await rl.question('Agent (claude/codex) ')) as Agent
-  if (!agents.includes(a)) throw Error('Unknown agent')
+  const a = (await rl.question('Agent (' + all.join('/') + ') ')) as Agent
+  if (!all.includes(a)) throw Error('Unknown agent')
   const name = await rl.question('New profile name ')
-  if (!/^[\w-]+$/.test(name) || name in c[a].profiles) throw Error('Choose a new profile name')
+  if (!/^[\w-]+$/.test(name) || name in entry(c, a).profiles) throw Error('Choose a new profile name')
   const alias = await rl.question('Shell alias, or Enter for manual setup ')
   let line: string
   if (alias) {
@@ -141,11 +173,12 @@ export async function add(c: Config, rl: Interface) {
     line = String(parse(raw.slice(alias.length + 1))[0])
   } else line = await rl.question('Command with optional ENV=value and flags (no secrets) ')
   const p = fromWords(line)
-  c[a].profiles[name] = p
+  c[a] ??= base('agy')
+  c[a]!.profiles[name] = p
   saveConfig(c)
 }
 export function saveConfig(c: Config) {
-  for (const agent of agents) for (const item of Object.values(c[agent].profiles)) prepare(item)
+  for (const agent of agents) for (const item of Object.values(entry(c, agent).profiles)) prepare(item)
   mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 })
   const tmp = configPath + '.' + process.pid
   writeFileSync(tmp, JSON.stringify(c, null, 2) + '\n', { flag: 'wx', mode: 0o600 })

@@ -157,3 +157,66 @@ test('resume restores the session without replaying history', async (t) => {
   await h.turn('next')
   assert.equal(h.sent().find((m) => m.method === 'session/prompt').params.prompt[0].text, 'next')
 })
+
+test('sign-in detection accepts only a Google account login', async () => {
+  const { inspect, prepare } = await import('../src/profile.js')
+  const launch = (env: Record<string, string>) => prepare({ binary: process.execPath, args: [fake], env })
+  assert.deepEqual(inspect('antigravity', launch({ FAKE_LOGIN: 'dev@example.com' })), {
+    version: '1.6.0',
+    login: 'Google',
+  })
+  assert.equal(inspect('antigravity', launch({})).login, '')
+  assert.equal(inspect('antigravity', launch({ FAKE_LOGIN: 'dev', FAKE_AUTH: 'API key' })).login, '')
+})
+
+test('sessions keep their members, and two-agent sessions keep their saved fingerprint', async (t) => {
+  const { agents, enlist, members } = await import('../src/profile.js')
+  const { Store } = await import('../src/store.js')
+  t.after(() => enlist(['claude', 'codex']))
+  enlist(['antigravity', 'claude'])
+  assert.deepEqual(agents, ['claude', 'antigravity'])
+  assert.deepEqual(members({ codex: 'a', claude: 'b' }), ['claude', 'codex'])
+  const before = process.cwd()
+  process.chdir(mkdtempSync(join(tmpdir(), 'agy-members-')))
+  let store: InstanceType<typeof Store>
+  try {
+    store = new Store()
+  } finally {
+    process.chdir(before)
+  }
+  t.after(() => store.db.close())
+  const entry = { default: 'work', profiles: { work: { binary: 'unused', args: [], env: {} } } }
+  const two = { claude: entry, codex: entry, repos: {} }
+  const three = { ...two, antigravity: entry }
+  const pair = { claude: 'work', codex: 'work' }
+  const s = store.open(pair, two)
+  assert.deepEqual(Object.keys(s.paths), ['claude', 'codex'])
+  // Adding the third agent to the config must not invalidate sessions saved without it.
+  assert.equal(store.open(pair, three, s.id).id, s.id)
+  const trio = store.open({ ...pair, antigravity: 'work' }, three, 'new')
+  assert.deepEqual(Object.keys(trio.paths), ['claude', 'codex', 'antigravity'])
+  trio.replace('antigravity', 'native-1')
+  assert.equal(store.list().find((x) => x.id === trio.id)?.antigravity, 'native-1')
+  // Without the third agent configured, a three-agent session cannot resume.
+  assert.throws(() => store.open({ ...pair, antigravity: 'work' }, two, trio.id))
+})
+
+test('settings turn agents on and off but keep two on', async () => {
+  const { SettingsMenu } = await import('../src/settings.js')
+  const menu = new SettingsMenu()
+  menu.on = ['claude', 'codex', 'antigravity']
+  assert.equal(menu.rows, 12)
+  const at = (row: number, key = '\r') => {
+    menu.index = row
+    menu.input(key, false)
+  }
+  at(8)
+  assert.deepEqual(menu.on, ['claude', 'codex'])
+  at(2)
+  assert.equal(menu.error, 'Keep at least 2 agents on.')
+  assert.deepEqual(menu.on, ['claude', 'codex'])
+  at(8, '\x1b[C')
+  assert.deepEqual(menu.on, ['claude', 'codex', 'antigravity'])
+  at(11)
+  assert.deepEqual(menu.on, ['claude', 'codex', 'antigravity'])
+})

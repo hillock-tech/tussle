@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
-import { agents, redact, type Agent, type Pair, type Config as Settings } from './profile.js'
+import { entry, members, redact, type Agent, type Pair, type Config as Settings } from './profile.js'
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd()
@@ -33,6 +33,7 @@ export type Saved = {
   fingerprint: string
   claude: string | null
   codex: string | null
+  antigravity?: string | null
   name: string
   updated: number
   preview: string | null
@@ -82,6 +83,10 @@ export class Store {
    CREATE TABLE IF NOT EXISTS meters(session TEXT,agent TEXT,used INTEGER,capacity INTEGER,PRIMARY KEY(session,agent));
    CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, session TEXT, owner TEXT, description TEXT, status TEXT);
    CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, session TEXT, text TEXT);`)
+    // Sessions from before the third agent have no column for its native session id.
+    const columns = this.db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[]
+    if (!columns.some((c) => c.name === 'antigravity'))
+      this.db.exec('ALTER TABLE sessions ADD COLUMN antigravity TEXT')
   }
   list(trashed = false) {
     return this.db
@@ -119,7 +124,8 @@ export class Store {
       )
       .run(id, Date.now())
   }
-  open(pair: Pair, c: Settings, choice?: string) {
+  open(pair: Partial<Pair>, c: Settings, choice?: string) {
+    const chosen = members(pair)
     let launchHead: string | undefined
     if (this.repo) {
       try {
@@ -129,7 +135,7 @@ export class Store {
       }
     }
     const isolated = !!launchHead
-    const profilesForPair = agents.map((a) => c[a].profiles[pair[a]])
+    const profilesForPair = chosen.map((a) => entry(c, a).profiles[pair[a]!])
     const hash = (profiles: typeof profilesForPair) =>
       createHash('sha256')
         .update(isolated ? 'worktrees' : 'shared')
@@ -137,7 +143,7 @@ export class Store {
         .digest('hex')
     // Compaction is a runtime preference. Keep the profile identity and login checks intact.
     const identity = structuredClone(profilesForPair)
-    delete identity[agents.indexOf('claude')].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+    if (chosen.includes('claude')) delete identity[chosen.indexOf('claude')].env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
     const fingerprint = hash(identity)
     const prev = choice ? this.list().find((s) => s.id === choice) : this.latest(),
       profiles = JSON.stringify(pair)
@@ -149,7 +155,7 @@ export class Store {
         'Saved profiles or workspace mode changed. Restore the original settings or start a new session.',
       )
     const id = resume ? prev.id : randomUUID()
-    const paths = { claude: this.root, codex: this.root }
+    const paths = Object.fromEntries(chosen.map((a) => [a, this.root])) as Pair
     let workspaceWarning: string | undefined
     let baseCommit = launchHead
     if (launchHead && this.repo) {
@@ -166,7 +172,7 @@ export class Store {
       const trees = privateDir(join(this.dir, 'worktrees'))
       const base = privateDir(join(trees, id))
       const start = relative(this.repo, this.root)
-      for (const a of agents) {
+      for (const a of chosen) {
         const tree = join(base, a)
         if (!resume) git(this.root, 'worktree', 'add', '-b', 'tussle/' + id + '/' + a, tree, launchHead)
         if (!existsSync(join(tree, '.git'))) throw Error('Missing worktree ' + tree)
@@ -176,10 +182,10 @@ export class Store {
       if (!resume) this.db.prepare('INSERT INTO workspace_base VALUES(?,?)').run(id, launchHead)
     }
     if (!resume)
-      this.db.prepare('INSERT INTO sessions VALUES(?,?,?,NULL,NULL)').run(id, profiles, fingerprint)
+      this.db.prepare('INSERT INTO sessions(id,profiles,fingerprint) VALUES(?,?,?)').run(id, profiles, fingerprint)
     this.touch(id)
     const ids: Partial<Pair> = resume
-      ? { claude: prev.claude || undefined, codex: prev.codex || undefined }
+      ? Object.fromEntries(chosen.map((a) => [a, prev[a] || undefined]))
       : {}
     const log = join(privateDir(join(this.dir, 'logs')), id + '.jsonl')
     rejectLink(log)

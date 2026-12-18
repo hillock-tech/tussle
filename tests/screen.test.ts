@@ -17,7 +17,7 @@ function fixture() {
     { claude: 'work', codex: 'regular' },
     { claude: 'Claude Max', codex: 'ChatGPT' },
   )
-  room.status = { claude: 'idle', codex: 'idle' }
+  room.status = { ...room.status, claude: 'idle', codex: 'idle' }
   const sent: string[] = []
   for (const a of ['claude', 'codex'] as const)
     room.bots[a] = {

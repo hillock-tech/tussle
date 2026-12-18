@@ -10,7 +10,8 @@ import { Claude } from '../src/claude.js'
 import { Codex } from '../src/codex.js'
 import { Store } from '../src/store.js'
 import { route, completions, Room, localFiles } from '../src/ui.js'
-import { agents, select, prepare, inspect, fromWords, redact, type Agent } from '../src/profile.js'
+import { select, prepare, inspect, fromWords, redact, type Agent } from '../src/profile.js'
+const agents = ['claude', 'codex'] as const
 const root = mkdtempSync(tmpdir() + '/tussle-test-')
 const binary = fileURLToPath(new URL('./fake.mjs', import.meta.url))
 function settings(a: Agent) {
@@ -317,7 +318,7 @@ test('inventory refresh handles failures, truncation, session replacement and co
   const { capabilities } = await import('../src/capabilities.js')
   const pair = { claude: 'work', codex: 'work' }
   const room = new Room({ history: () => [] } as unknown as Room['session'], pair, pair)
-  room.status = { claude: 'idle', codex: 'idle' }
+  room.status = { ...room.status, claude: 'idle', codex: 'idle' }
   let calls = 0
   room.bots.claude = {
     discover: async () => {

@@ -5,6 +5,21 @@ import { createInterface } from 'node:readline'
 import { appendFileSync } from 'node:fs'
 
 const trace = process.env.FAKE_AGY_TRACE
+const argv = process.argv.slice(2)
+if (argv[0] === '--version') {
+  console.log('1.6.0')
+  process.exit(0)
+}
+if (argv[0] === 'login' && argv[1] === '--status') {
+  if (!process.env.FAKE_LOGIN) {
+    console.log('Not signed in.')
+    process.exit(1)
+  }
+  console.log(
+    'Signed in as ' + process.env.FAKE_LOGIN + ' (' + (process.env.FAKE_AUTH ?? 'Google OAuth') + ').',
+  )
+  process.exit(0)
+}
 const send = (msg) => {
   if (trace) appendFileSync(trace, 'out ' + JSON.stringify(msg) + '\n')
   console.log(JSON.stringify({ jsonrpc: '2.0', ...msg }))

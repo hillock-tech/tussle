@@ -20,11 +20,12 @@ import { Box, Text, useWindowSize } from 'ink'
 import { move, useTerminalInput, wheelDelta, findText } from './input.js'
 import { useEffect, useRef, useState } from 'react'
 import wrap from 'wrap-ansi'
-import { agents, type Agent, type Pair, redact } from './profile.js'
+import { agents, all, type Agent, type Pair, redact } from './profile.js'
 import { levels, effortLabel, type Events, type Adapter, type Usage } from './agent.js'
 import type { Store } from './store.js'
-export const recipients = ['both', ...agents] as const
-type Focus = (typeof recipients)[number]
+// Read on use: the session sets its members after this module loads.
+export const recipients = () => ['both', ...agents] as const
+type Focus = 'both' | Agent
 export async function localFiles(root: string, active: () => boolean) {
   const dirs = [''],
     files: string[] = []
@@ -40,7 +41,7 @@ export async function localFiles(root: string, active: () => boolean) {
   }
   return files
 }
-export function completions(draft: string, focus: Focus, bots: Record<Agent, Adapter>, files: string[] = []) {
+export function completions(draft: string, focus: Focus, bots: Partial<Record<Agent, Adapter>>, files: string[] = []) {
   if (draft.trimStart().startsWith('!')) return []
   const dest = address(draft)
   const prefix = dest && / $/.test(dest.prefix) ? dest.prefix : ''
@@ -49,7 +50,7 @@ export function completions(draft: string, focus: Focus, bots: Record<Agent, Ada
   if (token.startsWith('/effort ')) {
     const values = target === 'both' ? agents : [target]
     return values.flatMap((a) =>
-      levels(bots[a])
+      (bots[a] ? levels(bots[a]) : [])
         .filter((v) => v.startsWith(token.slice(8)))
         .map((v) => (target === 'both' ? '@' + a + ' ' : prefix) + '/effort ' + v),
     )
@@ -57,7 +58,7 @@ export function completions(draft: string, focus: Focus, bots: Record<Agent, Ada
   if (token.startsWith('/model ')) {
     const values = target === 'both' ? agents : [target]
     return values.flatMap((a) =>
-      (bots[a].models || [])
+      (bots[a]?.models || [])
         .filter((model) => model.startsWith(token.slice(7)))
         .map((model) => (target === 'both' ? '@' + a + ' ' : prefix) + '/model ' + model),
     )
@@ -79,7 +80,7 @@ export function completions(draft: string, focus: Focus, bots: Record<Agent, Ada
   if (['/model', '/effort', '/sessions', '/reset', '/link', '/auto', '/new', '/rename'].includes(token))
     return []
   const choices = token.startsWith('/')
-    ? [...commandNames(!!prefix), ...(target === 'both' ? [] : bots[target].commands)]
+    ? [...commandNames(!!prefix), ...(target === 'both' ? [] : (bots[target]?.commands ?? []))]
     : []
   return [...new Set(choices)].filter((s) => s.startsWith(token) && s !== token).map((s) => prefix + s)
 }
@@ -104,7 +105,7 @@ export class Room {
   taskHistory: Tasks['history'] = () => []
   nav = new BoardNav()
   decisions: string[] = []
-  workers: Record<Agent, Map<string, Worker>> = { claude: new Map(), codex: new Map() }
+  workers = Object.fromEntries(all.map((a) => [a, new Map()])) as Record<Agent, Map<string, Worker>>
   running(a: Agent) {
     return Array.from(this.workers[a].values()).filter((w) => w.status === 'running').length
   }
@@ -116,7 +117,7 @@ export class Room {
   compactingAt: Partial<Record<Agent, number>> = {}
   startedAt: Partial<Record<Agent, number>> = {}
   backgroundAt: Partial<Record<Agent, number>> = {}
-  status: Pair = { claude: 'starting', codex: 'starting' }
+  status = Object.fromEntries(all.map((a) => [a, 'starting'])) as Pair
   bots = {} as Record<Agent, Adapter>
   focus: Focus = 'both'
   view: 'chat' | 'comms' | 'board' | 'agents' = 'chat'
@@ -131,8 +132,8 @@ export class Room {
   update = () => {}
   constructor(
     public session: ReturnType<Store['open']>,
-    public pair: Pair,
-    public login: Pair,
+    public pair: Partial<Pair>,
+    public login: Partial<Pair>,
   ) {
     this.rows = session.history()
     if (session.workspaceWarning) this.add('Warning', session.workspaceWarning)
@@ -508,7 +509,7 @@ function AgentCard({ room, a, active, width }: { room: Room; a: Agent; active: b
       </Box>
       <Box justifyContent="space-between" height={1}>
         <Text color={muted} wrap="truncate">
-          {clean(room.pair[a])} · {clean(room.login[a])}
+          {clean(room.pair[a] ?? '')} · {clean(room.login[a] ?? '')}
         </Text>
         <Box flexShrink={0}>
           <Text color={color} wrap="truncate">
@@ -610,7 +611,7 @@ export function Screen({
   const width = size?.columns || terminal.columns || 80
   // Reserve the final row for Ink’s trailing newline.
   const rows = (size?.rows || terminal.rows || 24) - 1
-  const narrow = width < 64 || rows < 19
+  const narrow = width < 32 * agents.length || rows < 19
   const top = narrow ? 3 : 6
   const explicit = address(draft.trimStart())?.target
   const target = explicit || focus
@@ -875,11 +876,15 @@ export function Screen({
       }
       if (forward || input === '\t' || input === '\r') return edit(options[selected] + ' ')
     }
-    if (input === '\t' || input === '\x1b[Z')
-      return setFocus(recipients[(recipients.indexOf(focus) + (input === '\x1b[Z' ? 2 : 1)) % 3])
-    if (!overview && !draft && ['1', '2', '3'].includes(input)) {
-      room.view = input === '3' ? 'comms' : 'chat'
-      if (input !== '3') setFocus(input === '1' ? 'claude' : 'codex')
+    if (input === '\t' || input === '\x1b[Z') {
+      const list = recipients()
+      return setFocus(list[(list.indexOf(focus) + (input === '\x1b[Z' ? list.length - 1 : 1)) % list.length])
+    }
+    // Number keys pick agents in order. The key after the last agent selects Comms.
+    const digit = /^[1-9]$/.test(input) ? Number(input) - 1 : -1
+    if (!overview && !draft && digit >= 0 && digit <= agents.length) {
+      room.view = digit === agents.length ? 'comms' : 'chat'
+      if (digit < agents.length) setFocus(agents[digit])
       scrollTo(bottom)
       room.update()
       return
@@ -1075,7 +1080,7 @@ export function Screen({
             </Text>
           ) : (
             <Box gap={1}>
-              {recipients.map((r) => (
+              {recipients().map((r) => (
                 <Text
                   key={r}
                   bold={target === r}

@@ -4,6 +4,10 @@ import { parseArgs } from 'node:util'
 import { createInterface } from 'node:readline/promises'
 import {
   agents,
+  all,
+  enlist,
+  entry,
+  members,
   add,
   config,
   inspect,
@@ -16,6 +20,8 @@ import {
 } from './profile.js'
 import { Claude } from './claude.js'
 import { Codex } from './codex.js'
+import { Antigravity } from './antigravity.js'
+import { active, minimum } from './roster.js'
 import { Store } from './store.js'
 import { collaborate } from './collaboration.js'
 import { Library, Picker, nativeChoices } from './sessions.js'
@@ -41,6 +47,7 @@ async function main() {
       resume: { type: 'boolean' },
       claude: { type: 'string' },
       codex: { type: 'string' },
+      antigravity: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
@@ -49,7 +56,7 @@ async function main() {
   applyAppearance(c.appearance)
   if (values.help) {
     console.log(
-      'tussle [--new | -c | --resume] [--auto | --no-auto] [--claude NAME] [--codex NAME]\ntussle profiles [add]\nAuto starts on for both agents and peer turns. Use --no-auto for manual approvals.',
+      'tussle [--new | -c | --resume] [--auto | --no-auto] [--claude NAME] [--codex NAME] [--antigravity NAME]\ntussle profiles [add]\nAntigravity joins when agy is installed and signed in.\nAuto starts on for every agent and peer turn. Use --no-auto for manual approvals.',
     )
     return
   }
@@ -62,8 +69,8 @@ async function main() {
         rl.close()
       }
     } else
-      for (const a of agents)
-        for (const name of Object.keys(c[a].profiles)) {
+      for (const a of all)
+        for (const name of Object.keys(entry(c, a).profiles)) {
           const p = profile(a, name, c),
             info = inspect(a, p)
           console.log(a, name, p.binary, info.version, info.login || 'No verified plan login')
@@ -114,8 +121,10 @@ async function run(
 ): Promise<string | undefined> {
   const saved = store.list().find((r) => r.id === choice)
   const prior = saved ? JSON.parse(saved.profiles) : undefined
-  const { pair, overrides } = select(c, store.profileRoots, { ...prior, ...flags })
-  if (prior && agents.some((a) => prior[a] !== pair[a])) choice = 'new'
+  // A saved session keeps its members. A new one starts every agent turned on that can sign in.
+  const candidates = prior ? members(prior) : active(all, c.off)
+  const { pair, overrides } = select(c, store.profileRoots, { ...prior, ...flags }, undefined, candidates)
+  if (prior && candidates.some((a) => prior[a] !== pair[a])) choice = 'new'
   if (overrides.length) {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try {
@@ -129,17 +138,25 @@ async function run(
       rl.close()
     }
   }
-  const login = {} as Pair
-  for (const a of agents) {
+  const login = {} as Pair,
+    missing: string[] = []
+  for (const a of candidates) {
     login[a] = inspect(a, profile(a, pair[a], c)).login
-    if (!login[a])
-      throw Error(a + ' (' + pair[a] + ') needs a verified plan login. API keys are not supported.')
+    if (!login[a]) {
+      missing.push(a + ' (' + pair[a] + ') needs a verified plan login. API keys are not supported.')
+      delete pair[a]
+    }
   }
+  // Resumed sessions need every saved member. New sessions run without agents that cannot sign in.
+  if (missing.length && (prior || candidates.length - missing.length < minimum)) throw Error(missing[0])
+  enlist(members(pair))
   const session = store.open(pair, c, choice)
   const room = new Room(session, pair, login)
   room.auto = permissions.auto
+  for (const m of missing)
+    room.add('Warning', m.replace('API keys are not supported.', 'Starting without it.'))
   const create = (a: Agent) => {
-    const Bot = a === 'claude' ? Claude : Codex
+    const Bot = a === 'claude' ? Claude : a === 'codex' ? Codex : Antigravity
     return new Bot(profile(a, pair[a], c), session.paths[a], room.events(a))
   }
   for (const a of agents) room.bots[a] = create(a)

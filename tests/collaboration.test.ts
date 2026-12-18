@@ -113,7 +113,7 @@ test('one shared chat handles handoff, messaging and two disputed reviews', asyn
   assert.equal(claimed().owner, 'claude')
   assert.equal(room.tasks.length, 2)
   assert.equal(room.tasks[0].details?.automatic, true)
-  room.status = { claude: 'working', codex: 'working' }
+  room.status = { ...room.status, claude: 'working', codex: 'working' }
   const pending: Array<(reason: Error) => void> = []
   room.bots.claude.sendPeer = () => new Promise<void>((_, reject) => pending.push(reject))
   room.bots.claude.discardPeers = () => {

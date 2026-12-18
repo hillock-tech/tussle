@@ -82,7 +82,7 @@ The full-screen chat handles scrolling itself. The wheel also navigates session 
 | /copy | Copy the latest agent reply to the clipboard. |
 | /context | See the last reported token counts and estimated remaining context. |
 | /resume, /bell | Enable or pause peer messages. Pairs start with messaging on. Only /bell turns it off for the current run. |
-| /comms, /chat | Filter to peer traffic and coordination or restore the full chat. Key 3 also selects Comms. |
+| /comms, /chat | Filter to peer traffic and coordination or restore the full chat. The key after the last agent, 3 with two agents or 4 with three, also selects Comms. |
 | /handoff claude | Ask Codex to send Claude a brief handoff and stop. Reverse with `/handoff codex`. Both agents must be idle with peer messaging enabled. |
 | /continue | Ask both agents to follow the last saved review decision, for example after quitting before delivery. |
 | /activity | List automatic cards and outstanding work. |

@@ -452,7 +452,7 @@ export function Kanban({
           </Box>
           <Box height={h} gap={1}>
             {agents.map((a, i) => (
-              <Engineer key={a} room={room} a={a} h={h} w={Math.floor((width - 1 + i) / 2)} />
+              <Engineer key={a} room={room} a={a} h={h} w={Math.floor((width - agents.length + 1 + i) / agents.length)} />
             ))}
           </Box>
           <Box height={middle} gap={1}>
