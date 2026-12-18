@@ -20,4 +20,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npm pack --dry-run
+      - run: node --test scripts/release.test.mjs
+      - name: Dry run both npm packages
+        run: node scripts/release.mjs

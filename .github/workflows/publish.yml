@@ -1,10 +1,15 @@
 name: Publish to npm
 
 # Runs when you publish a GitHub release tagged vX.Y.Z.
-# Needs an NPM_TOKEN repository secret with publish rights.
+# Needs NPM_TOKEN with publish rights to both names.
 on:
   release:
     types: [published]
+
+permissions:
+  contents: read
+
+concurrency: npm-release
 
 jobs:
   publish:
@@ -16,9 +21,13 @@ jobs:
           node-version: 22
           cache: npm
           registry-url: https://registry.npmjs.org
-      - run: npm ci
       - name: Check tag matches package.json
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: npm publish
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: node --test scripts/release.test.mjs
+      - name: Publish both public packages
+        run: node scripts/release.mjs --publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
