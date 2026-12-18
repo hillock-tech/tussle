@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import { PassThrough } from 'node:stream'
+import { test } from 'node:test'
+import { stripVTControlCharacters } from 'node:util'
+import { createElement } from 'react'
+import { render } from 'ink'
+import { Room, Screen } from '../src/ui.js'
+
+test('board wheel and page keys reach overflowing cards without losing a draft', async (t) => {
+  const pair = { claude: 'work', codex: 'work' }
+  const room = new Room({ history: () => [] } as unknown as Room['session'], pair, pair)
+  for (const agent of ['claude', 'codex'] as const) {
+    room.status[agent] = 'idle'
+    room.bots[agent] = { commands: [] } as unknown as Room['bots'][typeof agent]
+  }
+  room.tasks = Array.from({ length: 12 }, (_, index) => ({
+    id: String(index),
+    description: 'Ticket ' + String(index).padStart(2, '0'),
+    status: 'review',
+    owner: 'claude',
+    rounds: 0,
+    note: '',
+  }))
+  room.tasks.unshift({ ...room.tasks[0], id: 'current', status: 'claimed', description: 'Current' })
+  room.tasks.push({ ...room.tasks[0], id: 'later', status: 'approved', description: 'Later' })
+  room.view = 'board'
+  room.nav.open(room)
+  const size = { columns: 80, rows: 32 }
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {} })
+  const stdout = Object.assign(new PassThrough(), size)
+  let frame = ''
+  stdout.on('data', (data) => {
+    const text = stripVTControlCharacters(data.toString())
+    if (text.includes('BOARD')) frame = text
+  })
+  const app = render(createElement(Screen, { room, size, quit() {} }), {
+    stdin, stdout, interactive: true, debug: true, patchConsole: false,
+  })
+  t.after(() => app.unmount())
+  await app.waitUntilRenderFlush()
+  const send = async (input: string) => {
+    stdin.emit('data', input)
+    await app.waitUntilRenderFlush()
+  }
+  await send('unfinished draft')
+  assert.match(frame, /Ticket 00/)
+  assert.doesNotMatch(frame, /Ticket 11/)
+  // With only three columns visible, scrolling the rightmost one must not
+  // recenter it and put a different column under the pointer on the next tick.
+  await send('\x1b[<65;68;14M'.repeat(15))
+  assert.match(frame, /Ticket 11/)
+  assert.doesNotMatch(frame, /Ticket 00/)
+  await send('\x1b[5~'.repeat(12))
+  assert.match(frame, /Ticket 00/)
+  await send('\x1b[6~'.repeat(12))
+  assert.match(frame, /Ticket 11/)
+  await send('\x1b[<64;68;14M'.repeat(15))
+  assert.match(frame, /Ticket 00/)
+  assert.match(frame, /unfinished draft/)
+  assert.equal(room.nav.typing, true)
+})
