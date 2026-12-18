@@ -5,13 +5,34 @@ import { z } from 'zod'
 import { metadata, tool, type ExtraTool } from './messaging.js'
 
 const text = z.string().min(1).max(320)
-const id = z.uuid()
-const artifact = z.strictObject({ kind: z.string().regex(/^[a-zA-Z][\w-]{0,31}$/), ref: text })
+// A card is named by its canonical UUID or by its session-local reference, such as #12.
+const id = z.union([z.uuid(), z.string().regex(/^#\d{1,6}$/)])
+const short = z.string().regex(/^[\w.:+-][\w.:+, -]{0,39}$/)
+// version names the revision of the material (commit, mix, draft). range narrows it to
+// a part of that revision, such as 0:42, 0:30-0:45, L10-L20 or p3. Both are optional
+// and carry no domain-specific meaning.
+const artifact = z.strictObject({
+  kind: z.string().regex(/^[a-zA-Z][\w-]{0,31}$/),
+  ref: text,
+  version: short.optional(),
+  range: short.optional(),
+})
 const progress = z.strictObject({
   checked: z.array(z.number().int().min(1).max(12)).max(12).optional(),
   artifact: artifact.optional(),
+  artifacts: z.array(artifact).min(1).max(6).optional(),
   state: z.enum(['working', 'waiting', 'paused']).optional(),
 })
+// What a reviewer actually checked. submission pins the review to the submission it read.
+const review = z.strictObject({
+  submission: z.number().int().min(1).optional(),
+  coverage: z.enum(['full', 'partial']).optional(),
+  missing: text.optional(),
+  refs: z.array(artifact).min(1).max(6).optional(),
+})
+type Review = z.infer<typeof review>
+// Detail reads return at most this many history events per card, newest last.
+export const historyLimit = 12
 type Progress = z.infer<typeof progress>
 export type Details = {
   automatic?: boolean
@@ -50,6 +71,7 @@ export type View = 'peer' | 'direct'
 type Cursor = { a: Agent; view: View; scope: 'mine' | 'all'; since: number | null; hwm: number; r: number; o: number }
 export type Card = {
   id: string
+  ref?: number
   title: string
   status: Task['status']
   owner: Agent | null
@@ -68,6 +90,16 @@ export type Card = {
   state?: Details['state']
   met?: string
   waitingOn?: string[]
+  submission?: number
+  coverage?: 'partial'
+}
+export type ReviewRecord = {
+  submission: number
+  reviewer: string
+  action: string
+  coverage: 'full' | 'partial'
+  missing?: string
+  refs?: z.infer<typeof artifact>[]
 }
 export type Scoped = {
   version: 1
@@ -82,7 +114,14 @@ export type Scoped = {
 export type Detailed = {
   version: 1
   revision: number
-  tasks: (Task & { revision: number; history: ReturnType<Tasks['history']> })[]
+  tasks: (Task & {
+    ref: number
+    revision: number
+    submission: number
+    reviews: ReviewRecord[]
+    history: ReturnType<Tasks['history']>
+    historyTotal: number
+  })[]
 }
 // Cards an agent should see without asking: its own unfinished work, reviews it can do,
 // a pending user decision, and open work whose prerequisites are done.
@@ -105,15 +144,29 @@ function applyReport(d: Details, report?: Progress) {
     if (report.checked.some((n) => n > d.criteria.length)) throw Error('Unknown criterion number.')
     d.checked = [...new Set(report.checked)]
   }
-  if (report?.artifact) {
-    const item = { kind: report.artifact.kind, ref: metadata(report.artifact.ref) }
-    if (/[?#].*=|:\/\/[^/]*@/.test(item.ref)) throw Error('Remove URL credentials and query parameters.')
-    if (!d.artifacts.some((v) => v.ref === item.ref && v.kind === item.kind)) {
+  let added = false
+  for (const a of [...(report?.artifact ? [report.artifact] : []), ...(report?.artifacts ?? [])]) {
+    const item = reference(a)
+    if (!d.artifacts.some((v) => same(v, item))) {
       if (d.artifacts.length >= 24) throw Error('Too many artifacts.')
       d.artifacts.push(item)
+      added = true
     }
   }
+  return added
 }
+function reference(a: z.infer<typeof artifact>) {
+  const item = {
+    kind: a.kind,
+    ref: metadata(a.ref),
+    ...(a.version ? { version: a.version.trim() } : {}),
+    ...(a.range ? { range: a.range.trim() } : {}),
+  }
+  if (/[?#].*=|:\/\/[^/]*@/.test(item.ref)) throw Error('Remove URL credentials and query parameters.')
+  return item
+}
+const same = (x: z.infer<typeof artifact>, y: z.infer<typeof artifact>) =>
+  x.kind === y.kind && x.ref === y.ref && x.version === y.version && x.range === y.range
 
 export class Tasks {
   constructor(
@@ -138,7 +191,53 @@ export class Tasks {
         if (!/duplicate column/i.test(String(e))) throw e
       }
     }
-    db.exec('CREATE INDEX IF NOT EXISTS tasks_by_revision ON tasks(session,revision)')
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_by_revision ON tasks(session,revision);
+      CREATE TABLE IF NOT EXISTS task_marks(task TEXT PRIMARY KEY, review_from INTEGER NOT NULL, submitted INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_reviews(task TEXT NOT NULL, submission INTEGER NOT NULL,
+        reviewer TEXT NOT NULL, action TEXT NOT NULL, coverage TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS task_reviews_by_task ON task_reviews(task)`)
+    // Session-local references (#1, #2, ...) are shorter than UUIDs in prompts and are
+    // never reused within a session. Canonical UUIDs stay the stored identity.
+    if (!(db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).some((c) => c.name === 'ref')) {
+      try {
+        db.exec('ALTER TABLE tasks ADD COLUMN ref INTEGER')
+      } catch (e) {
+        if (!/duplicate column/i.test(String(e))) throw e
+      }
+    }
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const missing = db.prepare('SELECT rowid,session FROM tasks WHERE ref IS NULL ORDER BY rowid').all()
+      const next = db.prepare('UPDATE tasks SET ref=(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?) WHERE rowid=?')
+      for (const row of missing) next.run(row.session as string, row.rowid as number)
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tasks_by_ref ON tasks(session,ref)')
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  }
+
+  // Resolve a UUID or a #n reference to the canonical id within this session only.
+  lookup(value: string) {
+    if (!value.startsWith('#')) return value
+    const row = this.db.prepare('SELECT id FROM tasks WHERE session=? AND ref=?').get(this.session, Number(value.slice(1)))
+    if (!row) throw Error('Unknown task reference ' + value + ' in this session.')
+    return String(row.id)
+  }
+
+  // Submissions are counted from the audit log, so they need no extra state to migrate.
+  submission(id: string) {
+    return Number(
+      this.db.prepare("SELECT count(*) n FROM task_events WHERE task=? AND action='submit'").get(id)!.n,
+    )
+  }
+
+  reviews(id: string): ReviewRecord[] {
+    return this.db
+      .prepare('SELECT submission,reviewer,action,coverage,data FROM task_reviews WHERE task=? ORDER BY rowid')
+      .all(id)
+      .map(({ data, ...row }) => ({ ...row, ...JSON.parse(String(data)) })) as ReviewRecord[]
   }
 
   // Advance the session revision and stamp the changed cards with it. Call inside the
@@ -200,8 +299,9 @@ export class Tasks {
       if (!row) throw Error('Unknown activity group.')
       const id = row.task ? String(row.task) : existing ?? randomUUID()
       if (!row.task && !existing) {
-        this.db.prepare('INSERT INTO tasks(id,session,owner,description,status) VALUES(?,?,?,?,?)')
-          .run(id, this.session, row.agent, title, 'claimed')
+        this.db.prepare(`INSERT INTO tasks(id,session,owner,description,status,ref)
+          VALUES(?,?,?,?,?,(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?))`)
+          .run(id, this.session, row.agent, title, 'claimed', this.session)
         this.db.prepare('INSERT INTO task_details VALUES(?,?)')
           .run(id, JSON.stringify({ ...empty(), automatic: true }))
         this.db.prepare(`INSERT INTO task_events(task,actor,action,note,rounds,time)
@@ -280,8 +380,11 @@ export class Tasks {
       task.note = note
       if (!found)
         this.db
-          .prepare('INSERT INTO tasks(id,session,description,status) VALUES(?,?,?,?)')
-          .run(id, this.session, task.description, task.status)
+          .prepare(
+            `INSERT INTO tasks(id,session,description,status,ref)
+            VALUES(?,?,?,?,(SELECT coalesce(max(ref),0)+1 FROM tasks WHERE session=?))`,
+          )
+          .run(id, this.session, task.description, task.status, this.session)
       else
         this.db
           .prepare('UPDATE tasks SET owner=?, status=? WHERE id=? AND session=?')
@@ -301,6 +404,7 @@ export class Tasks {
   }
 
   create(a: Agent, description: string, criteria: string[] = [], dependencies: string[] = []) {
+    dependencies = dependencies.map((d) => this.lookup(d))
     return this.change(
       a,
       'create',
@@ -317,15 +421,21 @@ export class Tasks {
   }
 
   claim(a: Agent, id: string) {
-    return this.change(a, 'claim', id, '', (t) => {
+    return this.change(a, 'claim', this.lookup(id), '', (t) => {
       if (t.owner !== null || t.status !== 'open') throw Error('Task already claimed.')
       t.owner = a
       t.status = 'claimed'
     })
   }
 
-  update(a: Agent, id: string, action: Action, note?: string, report?: Progress) {
+  update(a: Agent, id: string, action: Action, note?: string, report?: Progress, evidence?: Review) {
     if (!actions.includes(action)) throw Error('Invalid task action.')
+    id = this.lookup(id)
+    if (evidence) review.parse(evidence)
+    if (evidence && action !== 'approve' && action !== 'request_changes')
+      throw Error('Use approve or request_changes for a review.')
+    if (evidence?.coverage === 'partial' && !evidence.missing)
+      throw Error('Say what the partial review could not check.')
     if (action === 'request_changes' && !note) throw Error('Explain the requested changes.')
     if (report) progress.parse(report)
     if (report && action !== 'progress' && action !== 'submit') throw Error('Use progress or submit for a report.')
@@ -342,24 +452,71 @@ export class Tasks {
           if (unfinished(t, tasks).length) throw Error('Finish dependencies first.')
           if (d.criteria.some((_, i) => !d.checked.includes(i + 1))) throw Error('Unmet completion criteria.')
           if (!note) throw Error('Summarize the completed outcome.')
+          const approval = this.reviews(t.id).findLast((v) => v.action === 'approve')
+          const current = this.submission(t.id)
+          if (approval && approval.submission !== current)
+            throw Error('Approval covers submission ' + approval.submission + ', not ' + current + '. Resubmit.')
           t.status = 'complete'
           d.state = 'working'
           return
         }
-        applyReport(d, report)
+        // New evidence after approval reopens the card, so the old approval cannot
+        // clear a newer commit, mix or draft.
+        if (applyReport(d, report) && t.status === 'approved') t.status = 'claimed'
         d.revising = t.status === 'changes'
         d.state = report?.state ?? 'working'
         if (d.state !== 'working' && !note) throw Error('Explain why work is waiting or paused.')
       } else if (action === 'submit') {
         if (t.owner !== a || !['claimed', 'changes'].includes(t.status))
           throw Error('Only the owner may submit a claimed or revised task.')
+        // Artifact counts at the previous and latest submit. Evidence past the previous count is new.
+        const mark = this.db.prepare('SELECT submitted FROM task_marks WHERE task=?').get(t.id) as
+          | { submitted: number }
+          | undefined
         applyReport(d, report)
+        this.db
+          .prepare('INSERT OR REPLACE INTO task_marks(task,review_from,submitted) VALUES(?,?,?)')
+          .run(t.id, mark?.submitted ?? 0, d.artifacts.length)
         d.state = 'working'
         d.revising = false
         t.status = 'review'
       } else {
         if (t.owner === a) throw Error('The owner cannot review their own task.')
         if (t.status !== 'review') throw Error('Task is not awaiting review.')
+        const current = this.submission(t.id)
+        if (evidence && evidence.submission === undefined)
+          throw Error('Name the submission number you reviewed.')
+        if (evidence?.submission !== undefined && evidence.submission !== current)
+          throw Error('You reviewed submission ' + evidence.submission + ' but ' + current + ' is current. Read it again.')
+        // A ref to an older version of a card artifact cannot vouch for the newer one.
+        for (const r of evidence?.refs ?? []) {
+          const latest = d.artifacts.findLast((v) => v.kind === r.kind && v.ref === metadata(r.ref))
+          if (latest?.version && r.version?.trim() !== latest.version)
+            throw Error('You reviewed ' + r.kind + ' ' + latest.ref + ' at ' + (r.version ?? 'no version') +
+              ' but ' + latest.version + ' is current. Read it again.')
+        }
+        // A resubmission with new evidence needs a review that names each new item,
+        // so an approval of the old commit cannot clear the new one.
+        const from = this.db.prepare('SELECT review_from FROM task_marks WHERE task=?').get(t.id) as
+          | { review_from: number }
+          | undefined
+        const added = current > 1 ? d.artifacts.slice(from?.review_from ?? 0) : []
+        const unread = added.filter((v) => !evidence?.refs?.some((r) => same({ ...reference(r), range: v.range }, v)))
+        if (action === 'approve' && unread.length)
+          throw Error('Name the new evidence you reviewed: ' + unread.map((v) => v.kind + ' ' + v.ref + (v.version ? ' ' + v.version : '')).join(', ') + '.')
+        this.db
+          .prepare('INSERT INTO task_reviews VALUES(?,?,?,?,?,?)')
+          .run(
+            t.id,
+            current,
+            a,
+            action,
+            evidence?.coverage ?? 'full',
+            JSON.stringify({
+              ...(evidence?.missing ? { missing: metadata(evidence.missing) } : {}),
+              ...(evidence?.refs ? { refs: evidence.refs.map(reference) } : {}),
+            }),
+          )
         if (action === 'approve') t.status = 'approved'
         else t.status = ++t.rounds >= 2 ? 'blocked' : 'changes'
       }
@@ -412,7 +569,7 @@ export class Tasks {
       const current = this.revision()
       const tasks = this.db
         .prepare(
-          `SELECT t.id,t.rowid row,t.revision,t.owner,t.description,t.status,e.rounds,e.note,d.data
+          `SELECT t.id,t.rowid row,t.ref,t.revision,t.owner,t.description,t.status,e.rounds,e.note,d.data
         FROM tasks t LEFT JOIN task_details d ON d.task=t.id JOIN task_events e ON e.rowid=(SELECT max(rowid) FROM task_events WHERE task=t.id)
         WHERE t.session=? ORDER BY t.revision,t.rowid`,
         )
@@ -420,9 +577,11 @@ export class Tasks {
         .map(({ data, ...row }) => ({ ...row, details: data ? JSON.parse(String(data)) : empty() })) as (Task & {
         row: number
         revision: number
+        ref: number
       })[]
       if (q.ids) {
-        const found = q.ids.map((id) => {
+        const found = q.ids.map((value) => {
+          const id = this.lookup(value)
           const t = tasks.find((t) => t.id === id)
           if (!t) throw Error('Unknown task.')
           return t
@@ -430,9 +589,37 @@ export class Tasks {
         return {
           version: 1,
           revision: current,
-          tasks: found.map(({ row, ...t }) => ({ ...t, history: this.history(t.id).slice(-12) })),
+          tasks: found.map(({ row, ...t }) => {
+            const history = this.history(t.id)
+            return {
+              ...t,
+              submission: this.submission(t.id),
+              reviews: this.reviews(t.id).slice(-6),
+              history: history.slice(-historyLimit),
+              historyTotal: history.length,
+            }
+          }),
         }
       }
+      const submissions = new Map(
+        this.db
+          .prepare(
+            `SELECT e.task,count(*) n FROM task_events e JOIN tasks t ON t.id=e.task
+            WHERE t.session=? AND e.action='submit' GROUP BY e.task`,
+          )
+          .all(this.session)
+          .map((row) => [String(row.task), Number(row.n)]),
+      )
+      const partial = new Set(
+        this.db
+          .prepare(
+            `SELECT v.task FROM task_reviews v JOIN tasks t ON t.id=v.task
+            WHERE t.session=? AND v.rowid=(SELECT max(rowid) FROM task_reviews WHERE task=v.task)
+            AND v.action='approve' AND v.coverage='partial'`,
+          )
+          .all(this.session)
+          .map((row) => String(row.task)),
+      )
       const scope = q.scope ?? 'mine'
       const limit = q.limit ?? 50
       let since: number | null = q.since ?? null
@@ -455,7 +642,7 @@ export class Tasks {
         // A snapshot includes cards from before revisions, which sit at 0.
         if ((since !== null && t.revision <= since) || t.revision > hwm) continue
         if (t.revision < after[0] || (t.revision === after[0] && t.row <= after[1])) continue
-        const card = this.card(a, t, tasks)
+        const card = this.card(a, t, tasks, submissions.get(t.id) ?? 0, partial.has(t.id))
         const keep = scope === 'all' || relevant(card)
         if (!keep && since === null) continue
         if (changes.length + removed.length >= limit) {
@@ -480,7 +667,7 @@ export class Tasks {
     }
   }
 
-  private card(a: Agent, t: Task, tasks: Task[]): Card {
+  private card(a: Agent, t: Task & { ref?: number }, tasks: Task[], submission = 0, partial = false): Card {
     const d = t.details ?? empty()
     const waiting = unfinished(t, tasks)
     const action: Card['action'] =
@@ -507,6 +694,7 @@ export class Tasks {
               : 'none'
     return {
       id: t.id,
+      ...(t.ref ? { ref: t.ref } : {}),
       title: t.description,
       status: t.status,
       owner: t.owner,
@@ -516,6 +704,8 @@ export class Tasks {
       ...(d.state !== 'working' ? { state: d.state } : {}),
       ...(d.criteria.length ? { met: d.checked.length + '/' + d.criteria.length } : {}),
       ...(waiting.length ? { waitingOn: waiting } : {}),
+      ...(submission ? { submission } : {}),
+      ...(partial && ['approved', 'complete'].includes(t.status) ? { coverage: 'partial' as const } : {}),
     }
   }
 
@@ -553,7 +743,7 @@ export class Tasks {
   tools: ExtraTool[] = [
     tool(
       'list_tasks',
-      'List the task board. With no arguments, returns every card in full. Prefer version 1: a compact list of cards that need your action (scope mine, the default) or every card (scope all), with a board revision. Pass that revision as since to get only later changes and removed cards. Repeat with cursor while next is set. Pass ids for criteria, artifacts and history. If a read asks for a fresh snapshot, omit since and cursor.',
+      'List the task board. With no arguments, returns every card in full. Prefer version 1: a compact list of cards that need your action (scope mine, the default) or every card (scope all), with a board revision. Pass that revision as since to get only later changes and removed cards. Repeat with cursor while next is set. Cards carry a session reference such as #12, accepted anywhere an id is. Pass ids for criteria, artifacts, reviews and the latest ' + historyLimit + ' history events. If a read asks for a fresh snapshot, omit since and cursor.',
       query,
       (actor, p, view) => {
         if (p.version === undefined) {
@@ -578,9 +768,15 @@ export class Tasks {
     ),
     tool(
       'update_task',
-      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact (kind and short ref, never content or private links). Explain waiting or paused in note. Submit for independent review; submit also accepts a report. Peer may approve or request_changes with a note. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
-      z.strictObject({ id, action: z.enum(actions), note: text.optional(), report: progress.optional() }),
-      (actor, p) => this.update(actor, p.id, p.action, p.note, p.report),
+      'Owner: progress selects active work; call it before using tools when switching or resuming a task. Optional report contains state, checked (all met criterion numbers starting at 1), artifact or artifacts (kind and short ref, never content or private links; optional version such as a commit or mix, and range such as 0:42 or L10-L20). New evidence after approval reopens the card for review. Explain waiting or paused in note. Submit for independent review; submit also accepts a report. Peer may approve or request_changes with a note and an optional review: the submission number read, coverage full or partial, what could not be checked, and the refs examined. Owner may complete after approval, all criteria and dependencies, with an outcome note. Approval alone is not completion. Never invent verification or act just to clear the board.',
+      z.strictObject({
+        id,
+        action: z.enum(actions),
+        note: text.optional(),
+        report: progress.optional(),
+        review: review.optional(),
+      }),
+      (actor, p) => this.update(actor, p.id, p.action, p.note, p.report, p.review),
     ),
   ]
 }

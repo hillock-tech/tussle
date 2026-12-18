@@ -30,27 +30,154 @@ export async function collaborate(
   const work = (room.work = new Work(db, session.id, providers))
   let waiting: Task | undefined
   let timer: NodeJS.Timeout | undefined
-  // One outstanding transition per card. A newer transition supersedes it.
+  db.exec(`CREATE TABLE IF NOT EXISTS wakeups(
+    session TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    cause TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL,
+    PRIMARY KEY(session, recipient, task, revision, cause)
+  )`)
+  type WakeCause = 'review' | 'changes' | 'approved' | 'unlocked'
+  type WakeRow = { recipient: Agent; task: string; revision: number; cause: WakeCause; reason: string }
+  // Per-agent context tracking: after resume, compaction, reset or relink, force a fresh
+  // scoped snapshot instead of relying on a stored cursor or revision.
+  const agentCtx = new Map<
+    Agent,
+    { bot: unknown; nativeId: string | undefined; compactedAt: number | undefined; staleViews: Set<'peer' | 'direct'> }
+  >()
+  function getCtx(a: Agent) {
+    let ctx = agentCtx.get(a)
+    if (!ctx) {
+      ctx = {
+        bot: bots[a],
+        nativeId: session.ids?.[a],
+        compactedAt: room.compactingAt[a],
+        staleViews: new Set(['peer', 'direct']),
+      }
+      agentCtx.set(a, ctx)
+    }
+    return ctx
+  }
+  function markStale(a: Agent) {
+    const ctx = getCtx(a)
+    ctx.staleViews.add('peer')
+    ctx.staleViews.add('direct')
+  }
+  function syncContext(a: Agent) {
+    const ctx = getCtx(a)
+    const nativeId = session.ids?.[a]
+    if (bots[a] !== ctx.bot || nativeId !== ctx.nativeId) {
+      ctx.bot = bots[a]
+      ctx.nativeId = nativeId
+      markStale(a)
+    }
+    const compactedAt = room.compactingAt[a]
+    if (compactedAt && compactedAt !== ctx.compactedAt) {
+      ctx.compactedAt = compactedAt
+      markStale(a)
+    } else if (!compactedAt && ctx.compactedAt) {
+      ctx.compactedAt = undefined
+    }
+    return ctx
+  }
+  for (const a of agents) getCtx(a)
+  room.compactingAt = new Proxy(room.compactingAt, {
+    set(target, prop, value) {
+      ;(target as Record<PropertyKey, unknown>)[prop] = value
+      if (typeof prop === 'string' && value) {
+        const ctx = getCtx(prop as Agent)
+        ctx.compactedAt = Number(value)
+        markStale(prop as Agent)
+      }
+      return true
+    },
+    deleteProperty(target, prop) {
+      delete (target as Record<PropertyKey, unknown>)[prop]
+      if (typeof prop === 'string') {
+        const ctx = agentCtx.get(prop as Agent)
+        if (ctx) ctx.compactedAt = undefined
+        schedule()
+      }
+      return true
+    },
+  })
   // Only routine stale-work notices consume the per-agent reminder budget.
-  const due = new Map<string, { agent: Agent; reason: string }>()
   const reminded = new Set<Agent>()
-  function queue(t: Task, unlocked = false) {
-    due.delete(t.id)
+  function taskRevision(id: string) {
+    const row = db
+      .prepare('SELECT revision FROM tasks WHERE session=? AND id=?')
+      .get(session.id, id) as { revision?: number } | undefined
+    return row?.revision !== undefined ? Number(row.revision) : tasks.revision()
+  }
+  function resolveTask(taskId?: string) {
+    if (!taskId) return
+    const exact = room.tasks.find((t) => t.id === taskId)
+    if (exact) return exact
+    const matches = room.tasks.filter((t) => t.id.startsWith(taskId))
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  function expectedWake(t: Task, allTasks: Task[], unlocked = false) {
     if (!t.owner || t.details?.automatic || t.details?.state !== 'working') return
     if (t.status === 'review') {
-      due.set(t.id, { agent: next(t.owner, agents), reason: 'Review pending' })
+      const reviewer = next(t.owner, agents)
+      if (!agents.includes(reviewer) || reviewer === t.owner) return
+      return { agent: reviewer, cause: 'review' as const, reason: 'Review pending' }
+    }
+    if (unfinished(t, allTasks).length) return
+    if (!agents.includes(t.owner)) return
+    if (t.status === 'changes') return { agent: t.owner, cause: 'changes' as const, reason: 'Revision pending' }
+    if (t.status === 'approved') return { agent: t.owner, cause: 'approved' as const, reason: 'Confirm completion' }
+    if (unlocked && t.status === 'claimed')
+      return { agent: t.owner, cause: 'unlocked' as const, reason: 'Dependencies complete' }
+  }
+  function dropPending(taskId: string) {
+    db.prepare("DELETE FROM wakeups WHERE session=? AND task=? AND status='pending'").run(session.id, taskId)
+  }
+  function queue(t: Task, unlocked = false) {
+    const wake = expectedWake(t, room.tasks, unlocked)
+    if (!wake) {
+      dropPending(t.id)
       return
     }
-    if (unfinished(t, room.tasks).length) return
-    if (t.status === 'changes') due.set(t.id, { agent: t.owner, reason: 'Revision pending' })
-    else if (t.status === 'approved') due.set(t.id, { agent: t.owner, reason: 'Confirm completion' })
-    else if (unlocked && t.status === 'claimed')
-      due.set(t.id, { agent: t.owner, reason: 'Dependencies complete' })
+    const revision = taskRevision(t.id)
+    db.prepare(
+      `DELETE FROM wakeups WHERE session=? AND task=? AND status='pending'
+       AND NOT (recipient=? AND revision=? AND cause=?)`,
+    ).run(session.id, t.id, wake.agent, revision, wake.cause)
+    db.prepare(
+      `INSERT OR IGNORE INTO wakeups(session,recipient,task,revision,cause,reason,status)
+       VALUES(?,?,?,?,?,?,'pending')`,
+    ).run(session.id, wake.agent, t.id, revision, wake.cause, wake.reason)
   }
-  function cancelReminders() {
+  function pendingWakeups(agent?: Agent): WakeRow[] {
+    if (agent) {
+      return db
+        .prepare(
+          "SELECT recipient,task,revision,cause,reason FROM wakeups WHERE session=? AND recipient=? AND status='pending' ORDER BY rowid",
+        )
+        .all(session.id, agent) as WakeRow[]
+    }
+    return db
+      .prepare("SELECT recipient,task,revision,cause,reason FROM wakeups WHERE session=? AND status='pending' ORDER BY rowid")
+      .all(session.id) as WakeRow[]
+  }
+  function markDelivered(recipient: Agent, task: string, revision: number, cause: WakeCause, reason: string) {
+    db.prepare(
+      `INSERT INTO wakeups(session,recipient,task,revision,cause,reason,status)
+       VALUES(?,?,?,?,?,?,'delivered')
+       ON CONFLICT(session,recipient,task,revision,cause) DO UPDATE SET status='delivered'`,
+    ).run(session.id, recipient, task, revision, cause, reason)
+  }
+  function stopTimer() {
     clearTimeout(timer)
     timer = undefined
-    due.clear()
+  }
+  function cancelReminders() {
+    stopTimer()
+    db.prepare("DELETE FROM wakeups WHERE session=? AND status='pending'").run(session.id)
   }
   function cancelQueued() {
     waiting = undefined
@@ -89,7 +216,10 @@ export async function collaborate(
   }
   const tasks = new Tasks(db, session.id, decide)
   work.autoTrack(tasks)
-  const delivery = new PeerDelivery(() => tasks.list())
+  const delivery = new PeerDelivery(
+    () => tasks.list(),
+    (id) => taskRevision(id),
+  )
   room.taskHistory = (id) => tasks.history(id)
   function refresh() {
     room.tasks = tasks.list()
@@ -111,7 +241,25 @@ export async function collaborate(
   const channel = await startMessaging({
     active: () => agents,
     tools: [
-      ...tasks.tools,
+      ...tasks.tools.map((t) =>
+        t.name !== 'list_tasks'
+          ? t
+          : {
+              ...t,
+              run: (actor: Agent, args: Record<string, unknown>, view?: 'peer' | 'direct') => {
+                const v = view ?? 'peer'
+                const ctx = syncContext(actor)
+                if (args.version === 1 && !args.ids && ctx.staleViews.has(v)) {
+                  if (args.since !== undefined || args.cursor !== undefined)
+                    throw Error('Context changed. Omit cursor and since for a fresh snapshot.')
+                  const result = t.run(actor, args, v)
+                  ctx.staleViews.delete(v)
+                  return result
+                }
+                return t.run(actor, args, v)
+              },
+            },
+      ),
       ...artifacts.tools,
       tool(
         'link_activity',
@@ -129,7 +277,7 @@ export async function collaborate(
     capabilities: (query) => capabilities(room, query),
     onStop: () => {
       clearInterval(tick)
-      cancelReminders()
+      stopTimer()
     },
     onChange: (actor, name, result) => {
       refresh()
@@ -143,7 +291,7 @@ export async function collaborate(
       )
         work.focus(actor, t.id)
       else if (work.active[actor] === t.id) work.focus(actor)
-      due.delete(t.id)
+      dropPending(t.id)
       if (channel.paused || blocked()) return
       // Progress acknowledges the previous wake. Never requeue on a progress report.
       if (t.status === 'review' || actor !== t.owner) queue(t)
@@ -165,25 +313,44 @@ export async function collaborate(
       session.record(m.from, 'peer:' + m.to, text, bots[m.from].peer)
       room.add('@' + m.from + ' → @' + m.to, text)
       if (m.type === 'fyi' || blocked()) return
-      if (room.status[m.to] === 'offline') {
+      if (!agents.includes(m.to) || room.status[m.to] === 'offline') {
         room.add('Error', m.to + ' is offline. Message not delivered.')
         return
       }
-      const pending = delivery.prepare(m)
-      const wake = m.type === 'review' && m.taskId && due.get(m.taskId)
-      void bots[m.to].sendPeer(JSON.stringify(m), m.from, pending.refresh).then(() => {
-        if (m.taskId && wake && wake.agent === m.to && due.get(m.taskId) === wake)
-          due.delete(m.taskId)
-      }).finally(pending.release).catch((e) => {
-        if (e instanceof PeerCancelled) {
-          session.record(m.from, 'peer delivery cancelled', { id: m.id, to: m.to, taskId: m.taskId }, m.from)
-          return
-        }
-        error(e)
-      })
+      // Coalesce a board submission and its matching review request into one reviewer wake-up
+      // while keeping the reviewer's instructions intact.
+      const task = resolveTask(m.taskId)
+      const rev = task ? taskRevision(task.id) : undefined
+      const coalesced =
+        task &&
+        rev !== undefined &&
+        task.status === 'review' &&
+        (m.type === 'review' || m.type === 'request') &&
+        expectedWake(task, room.tasks)?.agent === m.to
+      if (coalesced) {
+        db.prepare("DELETE FROM wakeups WHERE session=? AND recipient=? AND task=? AND cause='review' AND status='pending'").run(
+          session.id,
+          m.to,
+          task.id,
+        )
+        markDelivered(m.to, task.id, rev, 'review', 'Review pending')
+      }
+      const pending = delivery.prepare(m, coalesced ? { cause: 'review', revision: rev } : undefined)
+      void bots[m.to]
+        .sendPeer(JSON.stringify(m), m.from, pending.refresh)
+        .finally(pending.release)
+        .catch((e) => {
+          if (e instanceof PeerCancelled) {
+            session.record(m.from, 'peer delivery cancelled', { id: m.id, to: m.to, taskId: m.taskId }, m.from)
+            return
+          }
+          error(e)
+        })
     },
-    context: async (a, round) =>
-      JSON.stringify({
+    context: async (a, round) => {
+      const ctx = syncContext(a)
+      const view = bots[a].peer ? 'peer' : 'direct'
+      return JSON.stringify({
         peerNote: round && !channel.paused ? await room.shared.read(a, round) : undefined,
         agent: a,
         peer: next(a, agents),
@@ -196,7 +363,9 @@ export async function collaborate(
           .map(({ id, count, last, time }) => ({ id, count, last, time })),
         attention: insights(room.tasks, work).filter((i) => i.agent === a),
         paused: channel.paused,
-      }),
+        ...(ctx.staleViews.has(view) ? { freshSnapshot: true } : {}),
+      })
+    },
     recordDecision: (a, text) => {
       const id = tasks.recordDecision(a, text)
       room.add('Decision · @' + a, text)
@@ -210,7 +379,7 @@ export async function collaborate(
   })
   const tick = setInterval(() => {
     if (!channel.paused && !waiting && !room.tasks.some((t) => t.status === 'blocked')) {
-      if (due.size) schedule()
+      if (pendingWakeups().length) schedule()
       else if (idle()) reconcile(false, true)
     }
     if (room.view === 'board' || room.view === 'agents') {
@@ -267,11 +436,21 @@ export async function collaborate(
   }
   const idle = () => agents.every(ready)
   function ready(a: Agent) {
-    return room.status[a] === 'idle' && bots[a].ready !== false && !room.running(a) &&
-      !room.queue.length && !room.shell
+    return (
+      agents.includes(a) &&
+      room.status[a] === 'idle' &&
+      !room.compactingAt[a] &&
+      bots[a].ready !== false &&
+      !room.running(a) &&
+      !room.queue.length &&
+      !room.shell
+    )
   }
   function reconcile(manual = false, routine = false) {
     if (channel.paused || waiting || blocked()) return
+    // Recheck live board state before delivering any queued wake-up.
+    room.tasks = tasks.list()
+    if (blocked()) return
     const items = manual || routine ? insights(room.tasks, work) : []
     let sent = false
     for (const a of agents) {
@@ -279,10 +458,23 @@ export async function collaborate(
       const issues = items.filter((i) => i.agent === a && !i.reason.startsWith('Waiting') &&
         (manual || (!reminded.has(a) && i.reason.startsWith('No recorded progress'))))
       if (issues.length) reminded.add(a)
-      for (const [task, wake] of due) {
-        if (wake.agent !== a) continue
-        due.delete(task)
-        if (!issues.some((i) => i.task === task)) issues.push({ ...wake, task })
+      for (const row of pendingWakeups(a)) {
+        const t = room.tasks.find((task) => task.id === row.task)
+        const current = t ? expectedWake(t, room.tasks, row.cause === 'unlocked') : undefined
+        const stillValid =
+          !!t &&
+          !!current &&
+          current.agent === a &&
+          current.cause === row.cause &&
+          taskRevision(t.id) === row.revision
+        if (!stillValid) {
+          db.prepare(
+            "DELETE FROM wakeups WHERE session=? AND recipient=? AND task=? AND revision=? AND cause=? AND status='pending'",
+          ).run(session.id, row.recipient, row.task, row.revision, row.cause)
+          continue
+        }
+        markDelivered(row.recipient, row.task, row.revision, row.cause, row.reason)
+        if (!issues.some((i) => i.task === row.task)) issues.push({ agent: a, task: row.task, reason: row.reason })
       }
       if (!issues.length) continue
       sent = true
@@ -303,8 +495,10 @@ export async function collaborate(
     if (manual && !sent) room.add('Board', 'No actionable reminders.')
   }
   function schedule() {
-    if (timer || !due.size || channel.paused || waiting || blocked()) return
-    if ([...due.values()].some((wake) => ready(wake.agent))) {
+    if (timer || channel.paused || waiting || blocked()) return
+    const pending = pendingWakeups()
+    if (!pending.length) return
+    if (pending.some((wake) => ready(wake.recipient))) {
       timer = setTimeout(() => {
         timer = undefined
         reconcile()
@@ -347,6 +541,7 @@ export async function collaborate(
       room.reminding.clear()
     },
     status: (a) => {
+      syncContext(a)
       if (room.status[a] !== 'working') {
         if (work.idle(a)) refresh()
         room.reminding.delete(a)
@@ -363,11 +558,15 @@ export async function collaborate(
     // Call after the agent leaves the active set, with the set it left. Its cards move to
     // active agents, and reviews it held wake their new reviewer even if its own reminder already fired.
     release: (a, before) => {
+      room.shared.leave(a)
+      markStale(a)
+      const dropped = new Set(pendingWakeups(a).map((w) => w.task))
+      db.prepare("DELETE FROM wakeups WHERE session=? AND recipient=? AND status='pending'").run(session.id, a)
       const moved = tasks.release(a, agents)
       refresh()
       for (const t of room.tasks)
         if (
-          due.get(t.id)?.agent === a ||
+          dropped.has(t.id) ||
           moved.some((m) => m.id === t.id) ||
           (t.status === 'review' && t.owner && before.includes(t.owner) && next(t.owner, before) === a)
         )

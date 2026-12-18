@@ -122,3 +122,18 @@ test('paused messaging drops the handoff and slash commands stay unprefixed', ()
   assert.equal(slash.context(c, true, '  /model opus'), '')
   assert.match(slash.context(c, true, 'continue'), /final answer/, 'held for the next prompt')
 })
+
+test('leaving a round releases the waiting speaker and drops stale handoffs', async () => {
+  const round = new SharedReply<'antigravity'>()
+  round.start([], 'first', trio)
+  const id = round.prompt('codex', 'first', true).match(/round (\S+)/)![1]
+  const pending = round.read('claude', id)
+  round.note('codex', id, 'ready')
+  round.leave('antigravity')
+  assert.equal(await pending, '@codex: ready\n@antigravity: [no note]')
+  round.response('claude', 'one public reply')
+  round.done('claude')
+  round.leave('antigravity')
+  assert.equal(round.context('antigravity'), '')
+  assert.match(round.context('codex'), /one public reply/)
+})

@@ -81,6 +81,10 @@ export class SharedReply<Extra extends string = never> {
     }
     if (!this.pending()) for (const release of this.waiting) release()
   }
+  leave(a: Agent | Extra) {
+    this.handoffs.delete(a)
+    this.done(a)
+  }
   private pending() {
     return this.active.has(this.speaker) &&
       this.participants.some((a) => this.isContributor(a) && !this.notes.has(a))

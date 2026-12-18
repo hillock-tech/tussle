@@ -7,7 +7,11 @@ import test, { type TestContext } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { startMessaging } from '../src/messaging.js'
-import { all, type Agent } from '../src/profile.js'
+import type { Adapter } from '../src/agent.js'
+import { collaborate } from '../src/collaboration.js'
+import { Store } from '../src/store.js'
+import { Room } from '../src/ui.js'
+import { all, agents, type Agent } from '../src/profile.js'
 import { Tasks } from '../src/tasks.js'
 
 const id = (i: number) => '00000002-0000-4000-8000-' + String(i).padStart(12, '0')
@@ -228,7 +232,10 @@ async function run(t: TestContext, size: number, members: readonly Agent[], scop
           stats.turns.revision++
           assert.equal((await read(owner, true)).cards.get(focus)?.status, 'changes')
         } else {
-          tasks.update(reviewer, focus, 'approve', 'Second mix verified')
+          tasks.update(reviewer, focus, 'approve', 'Second mix verified', undefined, {
+            submission: 2,
+            refs: [{ kind: 'audio', ref }],
+          })
           stats.turns.completion++
           assert.equal((await read(owner, true)).cards.get(focus)?.status, 'approved')
         }
@@ -288,6 +295,7 @@ for (const count of [2, 3]) {
       assert.deepEqual(scoped.turns, baseline.turns)
       assert.equal(scoped.outcome, baseline.outcome)
       if (size) {
+        assert.equal(scoped.duplicateDeliveries, 0)
         assert.equal(scoped.detailReads, 2)
         assert.ok(scoped.extraPages > 0)
         assert.ok(scoped.bytes < 30000, 'fixed active set exceeded the board read budget')
@@ -296,3 +304,240 @@ for (const count of [2, 3]) {
     })
   }
 }
+
+const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+
+// Only the provider is scripted. Use the real session store, room, peer delivery,
+// tool permissions and authenticated MCP transport. Every run has a fresh directory.
+async function exercise(scoped: boolean, denyReview: boolean) {
+  const cwd = process.cwd()
+  const dir = mkdtempSync(join(tmpdir(), 'tussle-coordination-'))
+  const clients = new Map<Agent, Client>()
+  let store: Store | undefined
+  let channel: Awaited<ReturnType<typeof collaborate>> | undefined
+  const stats = {
+    scoped,
+    requests: 0,
+    schemaBytes: 0,
+    requestBytes: 0,
+    responseBytes: 0,
+    promptBytes: 0,
+    turns: { direct: 0, review: 0, reply: 0, reminder: 0 },
+    compactions: 0,
+    staleCursors: 0,
+    evidenceReads: 0,
+    denied: 0,
+    providerTokens: null,
+  }
+  try {
+    process.chdir(dir)
+    store = new Store()
+    const pair = { claude: 'fake', codex: 'fake' }
+    const setting = { default: 'fake', profiles: { fake: { binary: 'fake', args: [], env: {} } } }
+    const session = store.open(pair, { claude: setting, codex: setting, repos: {} })
+    const tasks = new Tasks(store.db, session.id, () => assert.fail())
+    for (let i = 0; i < 10; i++) {
+      const { id } = tasks.create('claude', 'Archived example ' + i)
+      tasks.claim('claude', id)
+      tasks.update('claude', id, 'submit')
+      tasks.update('codex', id, 'approve')
+      tasks.update('claude', id, 'complete', 'Reviewed and delivered')
+    }
+    const room = new Room(session, pair, pair)
+    for (const a of agents) {
+      room.status[a] = 'idle'
+      room.bots[a] = {
+        commands: [],
+        send: async (text: string) => {
+          stats.promptBytes += Buffer.byteLength(text)
+          if (text.startsWith('[Tussle board')) stats.turns.reminder++
+          else stats.turns.direct++
+        },
+        sendPeer: async (text: string, from: Agent, refresh?: () => string) => {
+          const delivered = refresh?.() ?? text
+          stats.promptBytes += Buffer.byteLength(delivered)
+          const message = JSON.parse(delivered)
+          assert.equal(message.from, from)
+          if (message.type === 'review') stats.turns.review++
+          else stats.turns.reply++
+          room.bots[a].peer = from
+        },
+        ask: async () => !(denyReview && a === 'codex'),
+        discardPeers: () => 0,
+      } as unknown as Adapter
+    }
+    const start = performance.now()
+    channel = await collaborate(room, store.db, [])
+    for (const a of agents) {
+      const { url, token } = channel.connections[a]
+      const client = new Client({ name: 'synthetic', version: '1' })
+      clients.set(a, client)
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(url), {
+          requestInit: { headers: { Authorization: 'Bearer ' + token } },
+        }),
+      )
+      stats.schemaBytes += bytes((await client.listTools()).tools)
+    }
+    async function invoke(a: Agent, name: string, args: Record<string, unknown>) {
+      const request = { name, arguments: args }
+      stats.requests++
+      stats.requestBytes += bytes(request)
+      const result = await clients.get(a)!.callTool(request)
+      stats.responseBytes += bytes(result.content)
+      const text = (result.content as { text: string }[])[0].text
+      if (result.isError) {
+        if (text === 'Denied') stats.denied++
+        throw Error(text)
+      }
+      return result.content as { text: string }[]
+    }
+    async function call(a: Agent, name: string, args: Record<string, unknown> = {}) {
+      return JSON.parse((await invoke(a, name, args))[0].text)
+    }
+    room.send('Check the synthetic mix', 'claude')
+    await call('claude', 'get_context')
+    const { id } = await call('claude', 'create_task', {
+      description: 'Check synthetic mix',
+      criteria: ['Verify the mix at 0:42'],
+    })
+    const firstActionMs = Math.round(performance.now() - start)
+    await call('claude', 'claim_task', { id })
+    await call('claude', 'update_task', {
+      id,
+      action: 'submit',
+      report: {
+        artifact: { kind: 'audio', ref: 'mix-v2' },
+        checked: [1],
+      },
+    })
+    const { id: request } = await call('claude', 'send_message', {
+      type: 'review',
+      taskId: id,
+      text: 'Verify mix-v2 at 0:42',
+    })
+    assert.equal(stats.turns.review, 1)
+    let previousRevision: number | undefined
+    const snapshot = async () => {
+      const context = await call('codex', 'get_context')
+      assert.equal(context.agent, 'codex')
+      const board = await call('codex', 'list_tasks', scoped ? { version: 1 } : {})
+      if (scoped) {
+        assert.equal(board.snapshot, true)
+        assert.ok(Number.isInteger(board.revision))
+        previousRevision = board.revision
+      }
+      const cards = scoped ? board.changes : board
+      const review = cards.find((c: { status: string }) => c.status === 'review')
+      assert.equal(review.id, id)
+      if (scoped) assert.equal(review.action, 'review')
+      return scoped ? (await call('codex', 'list_tasks', { version: 1, ids: [review.id] })).tasks[0] : review
+    }
+    await snapshot()
+    const stale = scoped
+      ? (await call('codex', 'list_tasks', { version: 1, scope: 'all', limit: 1 })).next
+      : undefined
+    if (scoped) {
+      // A saved wider-board cursor cannot continue the reviewer's personal view.
+      assert.ok(stale)
+      await assert.rejects(
+        call('codex', 'list_tasks', { version: 1, scope: 'mine', cursor: stale }),
+        /fresh snapshot/,
+      )
+      stats.staleCursors++
+    }
+    const events = room.events('codex')
+    events.compacting!(true)
+    stats.compactions++
+    events.compacting!(false)
+    if (scoped) {
+      // Even a matching scope cannot resume an unfinished page after memory loss.
+      await assert.rejects(
+        call('codex', 'list_tasks', { version: 1, scope: 'all', cursor: stale }),
+        /fresh snapshot/i,
+      )
+      stats.staleCursors++
+      await assert.rejects(
+        call('codex', 'list_tasks', { version: 1, since: previousRevision }),
+        /fresh snapshot/i,
+      )
+    }
+    // Rebuild using only a new snapshot. A prior revision cannot establish memory.
+    const recovered = await snapshot()
+    assert.deepEqual(recovered.details.criteria, ['Verify the mix at 0:42'])
+    assert.deepEqual(recovered.details.artifacts, [{ kind: 'audio', ref: 'mix-v2' }])
+    const owner = room.events('claude')
+    owner.log('tool', { type: 'tool_use', id: 'mix', name: 'mcp__audio__inspect' })
+    owner.log('tool result', { type: 'tool_result', tool_use_id: 'mix', content: 'mix-v2 at 0:42 verified' })
+    const [artifact] = await call('claude', 'share_artifact')
+    await call('claude', 'share_artifact', { id: artifact.id })
+    const evidence = await invoke('codex', 'read_artifact', { id: artifact.id })
+    assert.equal(evidence[1].text, 'mix-v2 at 0:42 verified')
+    stats.evidenceReads++
+    const approve = () =>
+      call('codex', 'update_task', { id: recovered.id, action: 'approve', note: 'Verified mix-v2' })
+    if (denyReview) {
+      await assert.rejects(approve, /^Error: Denied$/)
+      assert.equal(stats.denied, 1)
+      assert.equal(tasks.list().find((t) => t.id === id)?.status, 'review')
+    } else {
+      await approve()
+      await call('codex', 'send_message', {
+        type: 'reply',
+        replyTo: request,
+        taskId: id,
+        text: 'Verified mix-v2 at 0:42',
+      })
+      assert.equal(stats.turns.reply, 1)
+      const board = await call('claude', 'list_tasks', scoped ? { version: 1 } : {})
+      const card = (scoped ? board.changes : board).find((c: { id: string }) => c.id === id)
+      assert.equal(card.status, 'approved')
+      await call('claude', 'update_task', { id, action: 'complete', note: 'Second mix verified' })
+      assert.deepEqual(
+        tasks.history(id).map((e) => e.action),
+        ['create', 'claim', 'submit', 'approve', 'complete'],
+      )
+    }
+    assert.equal(stats.turns.direct, 1)
+    assert.equal(stats.turns.review, 1)
+    assert.equal(stats.turns.reply, denyReview ? 0 : 1)
+    const total = stats.schemaBytes + stats.requestBytes + stats.responseBytes + stats.promptBytes
+    return {
+      ...stats,
+      outcome: denyReview ? 'denied' : 'verified',
+      total,
+      firstActionMs,
+      elapsedMs: Math.round(performance.now() - start),
+    }
+  } finally {
+    await Promise.all([...clients.values()].map((client) => client.close()))
+    await channel?.stop()
+    store?.db.close()
+    process.chdir(cwd)
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('coordination cost per verified goal includes denied work and recovery', async (t) => {
+  async function measure(scoped: boolean) {
+    const runs = [await exercise(scoped, false), await exercise(scoped, true)]
+    const successes = runs.filter((r) => r.outcome === 'verified').length
+    assert.equal(successes, 1)
+    t.diagnostic(
+      JSON.stringify({
+        runs,
+        failedRuns: runs.length - successes,
+        completionRate: successes / runs.length,
+        estimatedTokensPerSuccess: Math.ceil(runs.reduce((sum, r) => sum + r.total, 0) / (4 * successes)),
+      }),
+    )
+    return runs.map(({ outcome, turns, denied, evidenceReads, compactions }) => ({
+      outcome,
+      turns,
+      denied,
+      evidenceReads,
+      compactions,
+    }))
+  }
+  assert.deepEqual(await measure(true), await measure(false))
+})
