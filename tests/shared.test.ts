@@ -2,6 +2,52 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SharedReply } from '../src/shared.js'
 
+const trio = ['claude', 'codex', 'antigravity'] as const
+
+test('rounds collect one note per contributor and hand off independently', async () => {
+  const round = new SharedReply<'antigravity'>()
+  round.start([], 'first', trio)
+  assert.equal(round.speaker, 'claude')
+  const id = round.prompt('codex', 'first', true).match(/round (\S+)/)![1]
+  let received = false
+  const reply = round.read('claude', id).then((value) => {
+    received = true
+    return value
+  })
+  round.note('antigravity', id, 'draft')
+  round.note('antigravity', id, 'ready')
+  round.done('antigravity')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(received, false)
+  round.note('codex', id, 'checked')
+  assert.equal(await reply, '@codex: checked\n@antigravity: ready')
+  round.response('claude', 'answer')
+  round.done('codex')
+  round.done('claude')
+  for (const a of ['codex', 'antigravity'] as const) {
+    assert.match(round.context(a), /answer/)
+    assert.equal(round.context(a), '')
+  }
+  for (const expected of ['codex', 'antigravity', 'claude']) {
+    round.start([], 'next', trio)
+    assert.equal(round.speaker, expected)
+    for (const a of trio) round.done(a)
+  }
+})
+
+test('a missing note does not strand the speaker, and a steer cancels stale waits', async () => {
+  const round = new SharedReply<'antigravity'>()
+  round.start([], 'first', trio)
+  const id = () => round.prompt('codex', 'first', true).match(/round (\S+)/)![1]
+  const cancelled = round.read('claude', id())
+  round.start([], 'steer', trio)
+  assert.equal(await cancelled, null)
+  const current = round.read('claude', id())
+  round.done('codex')
+  round.note('antigravity', id(), 'done')
+  assert.equal(await current, '@codex: [no note]\n@antigravity: done')
+})
+
 test("the speaker's final answer reaches the contributor once on its next prompt", () => {
   const shared = new SharedReply()
   shared.start([], 'how can we improve this?')
