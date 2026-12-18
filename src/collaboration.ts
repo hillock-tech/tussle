@@ -2,7 +2,7 @@ import { Artifacts, describeArtifact } from './artifacts.js'
 import { capabilities, describeCapabilities } from './capabilities.js'
 import { PeerCancelled } from './agent.js'
 import { agents, type Agent } from './profile.js'
-import { Work, files, insights, phase, type Provider } from './work.js'
+import { Work, files, insights, linkable, phase, type Provider } from './work.js'
 import { z } from 'zod'
 import { startMessaging, tool, type PeerMessage } from './messaging.js'
 import { Tasks, type Task } from './tasks.js'
@@ -288,7 +288,7 @@ export async function collaborate(
       }
       if (kind === 'tool' || kind === 'tool result') artifacts.observe(a, kind, data)
       const record = work.observe(a, kind, data)
-      if (record && !record.task && room.tasks.length && record.count >= 2 && !channel.paused)
+      if (record && !record.task && linkable(room.tasks, a) && record.count >= 2 && !channel.paused)
         queue(a, 'untracked')
     },
     resetReminders: () => {

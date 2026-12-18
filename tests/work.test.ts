@@ -83,6 +83,24 @@ test('a research dependency, document review and completion remain separate acro
   assert.equal(insights(resumed.list(), work).length, 0)
 })
 
+test('untracked activity only raises attention while the agent owns unfinished work', (t) => {
+  const { tasks, work } = fixture(t)
+  const untracked = () => insights(tasks.list(), work).filter((i) => /untracked/.test(i.reason))
+  work.observe('claude', 'tool', { name: 'Bash' })
+  assert.equal(untracked().length, 0, 'no tasks at all')
+  const { id } = tasks.create('claude', 'Fix it', ['done'])
+  tasks.claim('claude', id)
+  assert.equal(untracked().length, 1, 'owns a claimed task')
+  assert.equal(untracked()[0].agent, 'claude')
+  tasks.update('claude', id, 'progress', undefined, { checked: [1] })
+  tasks.update('claude', id, 'submit')
+  assert.equal(untracked().length, 0, 'task is with the reviewer')
+  tasks.update('codex', id, 'approve')
+  assert.equal(untracked().length, 1, 'approved but not yet complete')
+  tasks.update('claude', id, 'complete', 'Shipped')
+  assert.equal(untracked().length, 0, 'every task complete')
+})
+
 test('only explicit links assign work, with persisted observations and independent providers', (t) => {
   const { db, root, tasks, work, room } = fixture(t)
   const { id } = tasks.create('claude', 'Plan a vacation', ['Compare routes'])

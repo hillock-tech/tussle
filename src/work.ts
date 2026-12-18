@@ -164,6 +164,8 @@ export function phase(t: Task, tasks: Task[], work?: Work) {
     return work?.active[t.owner!] === t.id || t.details?.revising ? 'Revising' : 'Revise'
   return work && work.active[t.owner!] !== t.id ? 'Idle' : 'Working'
 }
+export const linkable = (tasks: Task[], agent: Agent) =>
+  tasks.some((t) => t.owner === agent && ['claimed', 'changes', 'approved'].includes(t.status))
 export function insights(tasks: Task[], work: Work, now = Date.now()) {
   const items: { agent: Agent; task?: string; reason: string }[] = []
   for (const t of tasks) {
@@ -183,7 +185,8 @@ export function insights(tasks: Task[], work: Work, now = Date.now()) {
   }
   for (const agent of agents) {
     const n = work.untracked(agent).length
-    if (n)
+    // Untracked activity only matters while the agent owns work it could link to.
+    if (n && linkable(tasks, agent))
       items.push({
         agent,
         reason: n + (n === 1 ? ' untracked activity group' : ' untracked activity groups'),
