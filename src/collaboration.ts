@@ -353,7 +353,16 @@ export async function collaborate(
       }
       const pending = delivery.prepare(m, coalesced ? { cause: 'review', revision: rev } : undefined)
       void bots[m.to]
-        .sendPeer(JSON.stringify(m), m.from, pending.refresh)
+        .sendPeer(JSON.stringify(m), m.from, () => {
+          // Queued requests must not change the board until they actually start.
+          const text = pending.refresh()
+          const label = m.type === 'review' ? 'Review' : m.type === 'reply' ? 'Reply' : 'Request'
+          const stale = JSON.parse(text).stale
+          const linked = stale ? undefined : resolveTask(m.taskId)
+          const source = (stale ? 'Earlier ' : '') + label + ' from @' + m.from
+          work.followup(m.to, linked ? source : source + ' · ' + m.text.slice(0, 90), linked)
+          return text
+        })
         .then(() => {
           if (coalesced && !stopped) setWakeStatus(m.to, task.id, rev, 'review', 'Review pending', 'delivered')
         })
@@ -508,6 +517,14 @@ export async function collaborate(
       sent = true
       const summary = issues.map((i) => (i.task || '') + ' ' + i.reason).join(', ')
       room.add('Board · @' + a, summary)
+      const only = issues.length === 1 ? issues[0] : undefined
+      const refs = issues
+        .map((i) => room.tasks.findIndex((t) => t.id === i.task) + 1)
+        .filter((n) => n > 0)
+        .slice(0, 5)
+        .map((n) => '#' + String(n).padStart(2, '0'))
+      const reason = only ? only.reason : 'Follow-up on ' + (refs.join(', ') || 'multiple items')
+      work.followup(a, 'Board · ' + reason, resolveTask(only?.task))
       room.reminding.add(a)
       void bots[a]
         .send(
@@ -521,6 +538,7 @@ export async function collaborate(
             setWakeStatus(row.recipient, row.task, row.revision, row.cause, row.reason, 'delivered')
         })
         .catch((e) => {
+          if (room.reminding.has(a)) work.idle(a)
           room.reminding.delete(a)
           if (!stopped)
             for (const row of inFlight)
@@ -693,10 +711,11 @@ export async function collaborate(
               ...insights(room.tasks, work).map(
                 (i) => '@' + i.agent + ' · ' + (i.task?.slice(0, 8) ?? '') + ' ' + i.reason,
               ),
-              ...room.tasks.filter((t) => t.details?.automatic).map(
-                (t) => t.id.slice(0, 8) + ' @' + t.owner + ' · ' + work.summary(t).count + ' events · ' + t.description,
-              ),
-            ].join('\n') || 'No automatic cards or pending reminders.',
+              ...work.timeline(room.tasks).slice(0, 20).map((r) => {
+                const when = r.active ? 'Live' : new Date(r.time).toLocaleTimeString()
+                return when + ' @' + r.agent + ' · ' + r.title + ' · ' + r.detail
+              }),
+            ].join('\n') || 'No activity or pending reminders.',
           )
           break
         case '/track': {

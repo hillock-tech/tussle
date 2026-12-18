@@ -23,7 +23,7 @@ const blue = '#64b5ff',
 const tint = accent
 const columns = ['OPEN', 'IN PROGRESS', 'REVIEW', 'APPROVED', 'DONE']
 const colors = [grey, blue, purple, '#ffcf70', green]
-const lane = { open: 0, claimed: 1, changes: 1, blocked: 2, review: 2, approved: 3, complete: 4, recorded: 4 }
+const lane = { open: 0, claimed: 1, changes: 1, blocked: 2, review: 2, approved: 3, complete: 4, recorded: -1 }
 const clean = (s: string) =>
   redact(s)
     .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
@@ -58,13 +58,13 @@ export class BoardNav {
     this.scroll = 0
     const first =
       room.tasks.find((t) => t.status === 'blocked') ||
-      room.tasks.find((t) => lane[t.status] !== 4) ||
-      room.tasks[0]
+      room.tasks.find((t) => lane[t.status] >= 0 && lane[t.status] !== 4) ||
+      room.tasks.find((t) => t.status === 'complete')
     this.column = first ? lane[first.status] : 0
     this.id = first?.id || ''
   }
   selected(tasks: Task[]) {
-    return tasks.find((t) => t.id === this.id) || tasks.find((t) => lane[t.status] === this.column)
+    return tasks.find((t) => t.id === this.id && t.status !== 'recorded') || tasks.find((t) => lane[t.status] === this.column)
   }
   input(room: Room, key: string, rows: number, width: number) {
     let current = this.selected(room.tasks)
@@ -134,6 +134,15 @@ function details(room: Room, nav: BoardNav, width: number) {
   function add(s: string, color?: string) {
     for (const text of wrap(clean(s), width, { hard: true }).split('\n')) lines.push({ text, color })
   }
+  function timeline(task?: Task) {
+    const rows = room.work?.timeline(room.tasks, task) ?? []
+    for (const r of rows.slice(0, task ? 4 : 60)) {
+      const when = r.active ? '● LIVE' : clock(new Date(r.time).toISOString())
+      add(when + '  @' + handle(r.agent) + ' · ' + present(r.title, room.tasks), r.active ? tint[r.agent] : blue)
+      add('  ╰─ ' + r.detail, grey)
+    }
+    if (!task && !rows.length) add('No task activity yet.', grey)
+  }
   const task = nav.panel === 'task' ? nav.selected(room.tasks) : undefined
   if (nav.panel === 'agents') {
     const a = nav.agent && agents.includes(nav.agent) ? nav.agent : agents[0]
@@ -149,7 +158,7 @@ function details(room: Room, nav: BoardNav, width: number) {
     }
     if (!room.workers[a].size) add('No subagents this run.', grey)
     add('ASSIGNED WORK', purple)
-    for (const t of room.tasks.filter((t) => t.owner === a))
+    for (const t of room.tasks.filter((t) => t.owner === a && t.status !== 'recorded'))
       add(number(room, t) + '  ' + t.status + ' · ' + present(t.description, room.tasks))
     add('RECENT ACTIVITY', purple)
     for (const r of room.rows
@@ -163,9 +172,8 @@ function details(room: Room, nav: BoardNav, width: number) {
     for (const i of items)
       add('@' + handle(i.agent) + ' · ' + (i.task ? present(i.task, room.tasks) + ' · ' : '') + i.reason)
     if (!items.length) add('No pending reminders.', grey)
-    add('AUTOMATIC CARDS', purple)
-    for (const t of room.tasks.filter((t) => t.details?.automatic))
-      add(number(room, t) + ' · @' + handle(t.owner!) + ' · ' + present(t.description, room.tasks))
+    add('RECENT ACTIVITY', purple)
+    timeline()
     if (room.work?.untracked().length) {
       add('UNTRACKED ACTIVITY', purple)
       add('Use /track ACTIVITY TASK or /track ACTIVITY dismiss.', grey)
@@ -224,6 +232,7 @@ function details(room: Room, nav: BoardNav, width: number) {
               clock(new Date(latest.time).toISOString()),
             blue,
           )
+        timeline(task)
         for (const fact of room.work.evidence.get(task.id) ?? [])
           add(
             'VERIFIED · ' +
@@ -269,6 +278,10 @@ function details(room: Room, nav: BoardNav, width: number) {
 function Engineer({ room, a, h, w }: { room: Room; a: Agent; h: number; w: number }) {
   const usage = room.usage[a]
   const assigned = room.tasks.find((t) => room.work?.active[a] === t.id)
+  const current = room.work?.current(a)
+  const reason = current?.reason
+  const prefix = reason && reason !== assigned?.description ? reason + ' · ' : ''
+  const record = current?.record
   const untracked = room.work?.untracked(a).length ?? 0
   const workers = [...room.workers[a].values()].sort(
     (a, b) => Number(b.status === 'running') - Number(a.status === 'running'),
@@ -298,20 +311,22 @@ function Engineer({ room, a, h, w }: { room: Room; a: Agent; h: number; w: numbe
       {h >= 4 && (
         <Text wrap="truncate">
           {assigned
-            ? number(room, assigned) + '  ' + clean(assigned.description)
-            : untracked
-              ? '⚠ ' + untracked + ' untracked · U activity'
-              : room.status[a] === 'working'
-                ? 'Working on current turn'
-                : 'No active task'}
+            ? number(room, assigned) + '  ' + prefix + clean(assigned.description)
+            : reason || (untracked
+                ? '⚠ ' + untracked + ' untracked · U activity'
+                : room.status[a] === 'working'
+                  ? 'Working on current turn'
+                  : 'No active task')}
         </Text>
       )}
       {h >= 5 && (
         <Text color={grey} wrap="truncate">
-          SUBAGENTS {room.running(a)} running
-          {w >= 46
-            ? ' · ' + effortLabel(room.bots[a]) + ' · ' + clean(room.bots[a].model || '…')
-            : ' · ' + workers.length + ' total'}
+          {record && !room.running(a)
+            ? record.last + ' · ' + record.count + (record.count === 1 ? ' event' : ' events')
+            : 'SUBAGENTS ' + room.running(a) + ' running' +
+              (w >= 46
+                ? ' · ' + effortLabel(room.bots[a]) + ' · ' + clean(room.bots[a].model || '…')
+                : ' · ' + workers.length + ' total')}
         </Text>
       )}
       {workers.slice(0, Math.max(0, h - 5)).map((w) => (
@@ -366,8 +381,8 @@ export function Kanban({
       : width >= 102
         ? 'I message   ← → columns   ↑↓ cards   Enter details   Tab agents   U activity   M feed   D decisions   Ctrl+B chat'
         : width >= 60
-          ? 'I message  ←→ columns  ↑↓ cards  Enter view  Ctrl+B chat'
-          : 'I message  ↑↓  Enter  Esc chat'
+          ? 'I message  ←→ ↑↓ move  Enter view  U activity  Ctrl+B chat'
+          : 'I message  U activity  Esc chat'
   if (rows < 11)
     return (
       <Box height={rows} flexDirection="column">
@@ -482,7 +497,7 @@ export function Kanban({
                               : t.owner
                                 ? tint[t.owner]
                                 : grey
-                    const owner = t.owner ? '@' + handle(t.owner) : 'Unassigned'
+                    const owner = t.owner ? (t.details?.automatic ? 'Auto ' : '') + '@' + handle(t.owner) : 'Unassigned'
                     const status = phase(t, room.tasks, room.work)
                     const badge =
                       t.status === 'review' && t.owner
