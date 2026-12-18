@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { all, type Agent } from './profile.js'
 import { z } from 'zod'
@@ -36,6 +36,61 @@ export type Task = {
   note: string
 }
 
+const query = z.strictObject({
+  version: z.literal(1).optional(),
+  scope: z.enum(['mine', 'all']).optional(),
+  since: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  cursor: z.string().max(512).optional(),
+  ids: z.array(id).min(1).max(10).optional(),
+})
+type Query = z.infer<typeof query>
+export type View = 'peer' | 'direct'
+// since is null for a snapshot. A delta from 0 is a real delta, not a snapshot.
+type Cursor = { a: Agent; view: View; scope: 'mine' | 'all'; since: number | null; hwm: number; r: number; o: number }
+export type Card = {
+  id: string
+  title: string
+  status: Task['status']
+  owner: Agent | null
+  action:
+    | 'claim'
+    | 'continue'
+    | 'revise'
+    | 'review'
+    | 'complete'
+    | 'await_review'
+    | 'await_dependencies'
+    | 'await_user'
+    | 'none'
+  note?: string
+  rounds?: number
+  state?: Details['state']
+  met?: string
+  waitingOn?: string[]
+}
+export type Scoped = {
+  version: 1
+  scope: 'mine' | 'all'
+  revision: number
+  since?: number
+  snapshot?: true
+  changes: Card[]
+  removed?: string[]
+  next: string | null
+}
+export type Detailed = {
+  version: 1
+  revision: number
+  tasks: (Task & { revision: number; history: ReturnType<Tasks['history']> })[]
+}
+// Cards an agent should see without asking: its own unfinished work, reviews it can do,
+// a pending user decision, and open work whose prerequisites are done.
+function relevant(c: Card) {
+  if (c.action === 'none') return false
+  return !(c.status === 'open' && c.action === 'await_dependencies')
+}
+
 const actions = ['progress', 'submit', 'approve', 'request_changes', 'complete'] as const
 type Action = (typeof actions)[number]
 export function unfinished(t: Task, tasks: Task[]) {
@@ -70,7 +125,48 @@ export class Tasks {
       task TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL,
       rounds INTEGER NOT NULL, time TEXT DEFAULT CURRENT_TIMESTAMP);
       CREATE INDEX IF NOT EXISTS task_events_by_task ON task_events(task);
-      CREATE TABLE IF NOT EXISTS task_details(task TEXT PRIMARY KEY, data TEXT NOT NULL)`)
+      CREATE TABLE IF NOT EXISTS task_details(task TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS board_revisions(session TEXT PRIMARY KEY, revision INTEGER NOT NULL)`)
+    // Boards from before scoped reads have no per-card revision. Existing cards start at 0,
+    // so they appear in a fresh snapshot and never in a delta until they change again.
+    const columns = db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]
+    if (!columns.some((c) => c.name === 'revision')) {
+      try {
+        db.exec('ALTER TABLE tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
+      } catch (e) {
+        // Another process sharing the database may have added it first.
+        if (!/duplicate column/i.test(String(e))) throw e
+      }
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS tasks_by_revision ON tasks(session,revision)')
+  }
+
+  // Advance the session revision and stamp the changed cards with it. Call inside the
+  // write transaction so a card change and its revision commit together. Cards that
+  // depend on a changed card are stamped too, since a finished prerequisite can make an
+  // unchanged card actionable.
+  private bump(ids: string[]) {
+    const { revision } = this.db
+      .prepare(
+        `INSERT INTO board_revisions VALUES(?,1)
+        ON CONFLICT(session) DO UPDATE SET revision=revision+1 RETURNING revision`,
+      )
+      .get(this.session) as { revision: number }
+    const dependents = this.db
+      .prepare(
+        `SELECT d.task FROM task_details d JOIN tasks t ON t.id=d.task, json_each(d.data,'$.dependencies') j
+        WHERE t.session=? AND j.value IN (SELECT value FROM json_each(?))`,
+      )
+      .all(this.session, JSON.stringify(ids))
+      .map((r) => String(r.task))
+    const stamp = this.db.prepare('UPDATE tasks SET revision=? WHERE session=? AND id=?')
+    for (const id of new Set([...ids, ...dependents])) stamp.run(revision, this.session, id)
+    return revision
+  }
+
+  revision() {
+    const row = this.db.prepare('SELECT revision FROM board_revisions WHERE session=?').get(this.session)
+    return row ? Number(row.revision) : 0
   }
 
   history(id: string) {
@@ -111,6 +207,7 @@ export class Tasks {
         this.db.prepare(`INSERT INTO task_events(task,actor,action,note,rounds,time)
           VALUES(?,?,'record','Automatically recorded activity',0,datetime(? / 1000,'unixepoch'))`)
           .run(id, row.agent, row.time)
+        this.bump([id])
       }
       if (!row.task) {
         this.db.prepare('UPDATE work_activity SET task=? WHERE session=? AND id=?')
@@ -127,10 +224,19 @@ export class Tasks {
   // End a passive recording without granting approval or satisfying dependencies.
   // An owner who reported progress or submitted it has taken over the card.
   finishRecording(id: string) {
-    return this.db.prepare(`UPDATE tasks SET status='recorded'
-      WHERE session=? AND id=? AND status='claimed' AND EXISTS (
-        SELECT 1 FROM task_details WHERE task=? AND json_extract(data,'$.automatic')=1)`)
-      .run(this.session, id, id).changes > 0
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const changed = this.db.prepare(`UPDATE tasks SET status='recorded'
+        WHERE session=? AND id=? AND status='claimed' AND EXISTS (
+          SELECT 1 FROM task_details WHERE task=? AND json_extract(data,'$.automatic')=1)`)
+        .run(this.session, id, id).changes > 0
+      if (changed) this.bump([id])
+      this.db.exec('COMMIT')
+      return changed
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
   }
 
   // Serialize the transition and its audit event across processes sharing a session.
@@ -183,6 +289,7 @@ export class Tasks {
       this.db
         .prepare('INSERT INTO task_events(task,actor,action,note,rounds) VALUES(?,?,?,?,?)')
         .run(id, actor, action, note, task.rounds)
+      this.bump([id])
       if (actor === 'user') this.decision('user', id + ' ' + action + ' ' + note)
       this.db.exec('COMMIT')
     } catch (e) {
@@ -296,9 +403,165 @@ export class Tasks {
       .map((row) => String(row.text))
   }
 
+  // Scoped, revisioned board reads. Every page is read against a high-water mark taken
+  // inside one read transaction. Cards that change during paging carry a later revision,
+  // so they drop out of this page set and arrive in the next delta instead.
+  read(a: Agent, q: Query, view: View = 'peer'): Scoped | Detailed {
+    this.db.exec('BEGIN')
+    try {
+      const current = this.revision()
+      const tasks = this.db
+        .prepare(
+          `SELECT t.id,t.rowid row,t.revision,t.owner,t.description,t.status,e.rounds,e.note,d.data
+        FROM tasks t LEFT JOIN task_details d ON d.task=t.id JOIN task_events e ON e.rowid=(SELECT max(rowid) FROM task_events WHERE task=t.id)
+        WHERE t.session=? ORDER BY t.revision,t.rowid`,
+        )
+        .all(this.session)
+        .map(({ data, ...row }) => ({ ...row, details: data ? JSON.parse(String(data)) : empty() })) as (Task & {
+        row: number
+        revision: number
+      })[]
+      if (q.ids) {
+        const found = q.ids.map((id) => {
+          const t = tasks.find((t) => t.id === id)
+          if (!t) throw Error('Unknown task.')
+          return t
+        })
+        return {
+          version: 1,
+          revision: current,
+          tasks: found.map(({ row, ...t }) => ({ ...t, history: this.history(t.id).slice(-12) })),
+        }
+      }
+      const scope = q.scope ?? 'mine'
+      const limit = q.limit ?? 50
+      let since: number | null = q.since ?? null
+      let hwm = current
+      let after: [number, number] = [-1, -1]
+      if (q.cursor) {
+        const c = this.decode(q.cursor)
+        if (c.a !== a || c.view !== view || c.scope !== scope || (q.since !== undefined && q.since !== c.since))
+          throw Error('Cursor does not match this agent, view or scope. Omit cursor and since for a fresh snapshot.')
+        ;({ since, hwm } = c)
+        after = [c.r, c.o]
+      }
+      if ((since ?? 0) > current || hwm > current)
+        throw Error('Unknown revision. Omit cursor and since for a fresh snapshot.')
+      const changes: Card[] = []
+      const removed: string[] = []
+      let last: (typeof tasks)[number] | undefined
+      let more = false
+      for (const t of tasks) {
+        // A snapshot includes cards from before revisions, which sit at 0.
+        if ((since !== null && t.revision <= since) || t.revision > hwm) continue
+        if (t.revision < after[0] || (t.revision === after[0] && t.row <= after[1])) continue
+        const card = this.card(a, t, tasks)
+        const keep = scope === 'all' || relevant(card)
+        if (!keep && since === null) continue
+        if (changes.length + removed.length >= limit) {
+          more = true
+          break
+        }
+        if (keep) changes.push(card)
+        else removed.push(t.id)
+        last = t
+      }
+      return {
+        version: 1,
+        scope,
+        revision: hwm,
+        ...(since === null ? { snapshot: true } : { since }),
+        changes,
+        ...(removed.length ? { removed } : {}),
+        next: more && last ? this.encode({ a, view, scope, since, hwm, r: last.revision, o: last.row }) : null,
+      }
+    } finally {
+      this.db.exec('COMMIT')
+    }
+  }
+
+  private card(a: Agent, t: Task, tasks: Task[]): Card {
+    const d = t.details ?? empty()
+    const waiting = unfinished(t, tasks)
+    const action: Card['action'] =
+      t.status === 'blocked'
+        ? 'await_user'
+        : t.owner === a
+          ? t.status === 'claimed'
+            ? 'continue'
+            : t.status === 'changes'
+              ? 'revise'
+              : t.status === 'review'
+                ? 'await_review'
+                : t.status === 'approved'
+                  ? waiting.length
+                    ? 'await_dependencies'
+                    : 'complete'
+                  : 'none'
+          : t.status === 'review'
+            ? 'review'
+            : t.status === 'open'
+              ? waiting.length
+                ? 'await_dependencies'
+                : 'claim'
+              : 'none'
+    return {
+      id: t.id,
+      title: t.description,
+      status: t.status,
+      owner: t.owner,
+      action,
+      ...(t.note ? { note: t.note } : {}),
+      ...(t.rounds ? { rounds: t.rounds } : {}),
+      ...(d.state !== 'working' ? { state: d.state } : {}),
+      ...(d.criteria.length ? { met: d.checked.length + '/' + d.criteria.length } : {}),
+      ...(waiting.length ? { waitingOn: waiting } : {}),
+    }
+  }
+
+  // A cursor is a position, not a credential. It is bound to the session, recipient and
+  // scope so a copied or stale cursor fails instead of skipping someone else's changes.
+  // Plain dotted text, so the tool-call secret filter doesn't mistake it for a token.
+  private tag() {
+    return createHash('sha256').update(this.session).digest('hex').slice(0, 8)
+  }
+  private encode(c: Cursor) {
+    return ['v1', this.tag(), c.view, c.scope, c.a, c.since ?? 's', c.hwm, c.r, c.o].join('.')
+  }
+  private decode(value: string): Cursor {
+    const parts = value.split('.')
+    const [v, tag, view, scope, a, since, ...position] = parts
+    const [hwm, r, o] = position.map(Number)
+    if (
+      parts.length !== 9 ||
+      v !== 'v1' ||
+      tag !== this.tag() ||
+      (view !== 'peer' && view !== 'direct') ||
+      (scope !== 'mine' && scope !== 'all') ||
+      !all.includes(a as Agent) ||
+      !/^(?:s|\d{1,15})$/.test(since) ||
+      !position.every((n) => /^\d{1,15}$/.test(n))
+    )
+      throw Error('Invalid or expired cursor. Omit cursor and since for a fresh snapshot.')
+    const from = since === 's' ? null : Number(since)
+    // A position must sit inside the window it pages through.
+    if ((from !== null && (from >= hwm || r <= from)) || r > hwm)
+      throw Error('Invalid or expired cursor. Omit cursor and since for a fresh snapshot.')
+    return { a: a as Agent, view, scope, since: from, hwm, r, o }
+  }
+
   tools: ExtraTool[] = [
-    tool('list_tasks', 'List tasks, owners, status and latest review notes.', z.strictObject({}), () =>
-      this.list(),
+    tool(
+      'list_tasks',
+      'List the task board. With no arguments, returns every card in full. Prefer version 1: a compact list of cards that need your action (scope mine, the default) or every card (scope all), with a board revision. Pass that revision as since to get only later changes and removed cards. Repeat with cursor while next is set. Pass ids for criteria, artifacts and history. If a read asks for a fresh snapshot, omit since and cursor.',
+      query,
+      (actor, p, view) => {
+        if (p.version === undefined) {
+          if (Object.keys(p).length) throw Error('Set version 1 to use scoped reads.')
+          return this.list()
+        }
+        return this.read(actor, p, view)
+      },
     ),
     tool(
       'create_task',
