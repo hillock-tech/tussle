@@ -21,6 +21,7 @@ export type ExtraTool = {
 
 const summary = z.string().min(1).max(320)
 const send = z.strictObject({
+  to: z.string().min(1).max(64).optional(),
   type: z.enum(['request', 'reply', 'fyi', 'review']),
   text: summary,
   commit: z
@@ -109,11 +110,23 @@ function taskMetadata(value: unknown): unknown {
       : {}),
   }
 }
-export async function startMessaging(options: Options) {
+export function destination<A extends string>(members: readonly A[], from: A, to?: string): A {
+  if (!members.includes(from)) throw Error('Inactive sender.')
+  const peers = members.filter((a) => a !== from)
+  if (!to && peers.length === 1) return peers[0]
+  const recipient = peers.find((a) => a === to)
+  if (!recipient) throw Error('Choose an active peer with to: ' + peers.join(', '))
+  return recipient
+}
+
+export async function startMessaging(options: Options, members: readonly Agent[] = agents) {
+  const agents = [...members]
+  const perAgent = <T>(create: (a: Agent) => T) =>
+    Object.fromEntries(agents.map((a) => [a, create(a)])) as Record<Agent, T>
   const history: PeerMessage[] = []
-  const sent: Record<Agent, number[]> = { claude: [], codex: [] }
+  const sent = perAgent<number[]>(() => [])
   let manual = false
-  const pending: Record<Agent, PeerMessage[]> = { claude: [], codex: [] }
+  const pending = perAgent<PeerMessage[]>(() => [])
   const timers: Partial<Record<Agent, NodeJS.Timeout>> = {}
   function flush(a: Agent) {
     if (manual || timers[a]) return
@@ -155,15 +168,17 @@ export async function startMessaging(options: Options) {
     ),
     tool(
       'send_message',
-      'Send a brief summary to your peer: request, reply, review or fyi. Share paths, commits and task IDs only, never file contents. Include replyTo with a reply. Never reply to fyi. After a request, end your turn so the reply can reach you. Answer an incoming request with your own tool and a short factual result, limitation or shared artifact id; let the requester answer the user and do not bounce it back. If messaging is paused, report the gap.',
+      'Send a brief summary to your peer: request, reply, review or fyi. With three agents set to explicitly. Send round notes to the speaker. Share paths, commits and task IDs only, never file contents. Include replyTo with a reply. Never reply to fyi. After a request, end your turn so the reply can reach you. Answer an incoming request with your own tool and a short factual result, limitation or shared artifact id; let the requester answer the user and do not bounce it back. If messaging is paused, report the gap.',
       send,
       (from, data) => {
         const text = metadata(data.text)
         if (manual) throw Error('Messaging paused by the user.')
+        const to = destination(agents, from, data.to)
         if (data.type === 'reply' || data.replyTo) {
           const original = history.find((m) => m.id === data.replyTo && m.to === from)
           if (!original || original.type === 'fyi')
             throw Error('Supply a valid replyTo ID. Do not reply to fyi.')
+          if (original.from !== to) throw Error('Reply to the original sender.')
         }
         const now = Date.now()
         if (pending[from].length >= 10) throw Error('Message queue full. Wait for delivery.')
@@ -173,7 +188,7 @@ export async function startMessaging(options: Options) {
           id: randomUUID(),
           time: new Date(now).toISOString(),
           from,
-          to: from === 'claude' ? 'codex' : 'claude',
+          to,
         }
         pending[from].push(message)
         flush(from)
@@ -204,7 +219,7 @@ export async function startMessaging(options: Options) {
     ),
     ...(options.tools ?? []),
   ]
-  const tokens = { claude: randomBytes(32).toString('hex'), codex: randomBytes(32).toString('hex') }
+  const tokens = perAgent(() => randomBytes(32).toString('hex'))
   const http = createServer(async (req, res) => {
     if (req.url !== '/mcp' || req.headers.host !== address || req.headers.origin !== undefined) {
       res.writeHead(403).end()
@@ -287,7 +302,7 @@ export async function startMessaging(options: Options) {
   const address = '127.0.0.1:' + bound.port
   const url = 'http://' + address + '/mcp'
   return {
-    connections: { claude: { url, token: tokens.claude }, codex: { url, token: tokens.codex } },
+    connections: perAgent((a) => ({ url, token: tokens[a] })),
     discard,
     pause() {
       manual = true

@@ -68,7 +68,7 @@ export function completions(draft: string, focus: Focus, bots: Record<Agent, Ada
     const query = mention.replace(/^@ +/, '@').toLowerCase()
     const matches =
       mention === draft
-        ? [...new Set([...agents.map(handle), ...agents, 'both'])]
+        ? [...new Set([...agents.map(handle), ...agents, 'both', 'all'])]
             .map((a) => '@' + a)
             .filter((n) => n.toLowerCase().startsWith(query) && n.toLowerCase() !== query)
         : []
@@ -305,10 +305,10 @@ export class Room {
     const { targets, text } = route(line, focus)
     if (!text.trim()) return
     this.collaboration?.resetReminders?.()
-    const broadcast =
-      targets.length === 2 && targets.every((a) => !['offline', 'starting'].includes(this.status[a]))
+    const ready = targets.filter((a) => !['offline', 'starting'].includes(this.status[a]))
+    const broadcast = ready.length >= 2
     if (broadcast) {
-      this.shared.start(this.tasks, text)
+      this.shared.start(this.tasks, text, ready)
       this.session.record(this.shared.speaker, continuation ? 'continuation' : 'both', continuation || text)
       this.add(continuation ? '@tussle → @both' : '@you → @both', continuation || text)
     }

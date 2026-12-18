@@ -9,6 +9,7 @@ import { Tasks, type Task } from './tasks.js'
 import type { Room } from './ui.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { PeerDelivery } from './delivery.js'
+import { next, others } from './roster.js'
 
 function summary(m: PeerMessage) {
   return [m.type + ' · ' + m.text, m.commit, m.paths?.join(', '), m.taskId].filter(Boolean).join(' · ')
@@ -129,7 +130,7 @@ export async function collaborate(
         work.focus(actor, t.id)
       else if (work.active[actor] === t.id) work.focus(actor)
       if (channel.paused) return
-      if (t.status === 'review') queue(actor === 'claude' ? 'codex' : 'claude', t.id)
+      if (t.status === 'review') queue(next(actor, agents), t.id)
       else if (t.owner && actor !== t.owner && ['approved', 'changes'].includes(t.status))
         queue(t.owner, t.id)
       schedule()
@@ -139,7 +140,7 @@ export async function collaborate(
     onMessage(m) {
       const text = summary(m)
       if (m.type === 'fyi' && m.round) {
-        room.shared.note(m.from, m.round, text)
+        if (m.to === room.shared.speaker) room.shared.note(m.from, m.round, text)
         session.record(m.from, 'note:' + m.to, text, bots[m.from].peer)
         room.add('@' + m.from + ' → @' + m.to + ' · note', text)
         return
@@ -164,7 +165,8 @@ export async function collaborate(
       JSON.stringify({
         peerNote: round && !channel.paused ? await room.shared.read(a, round) : undefined,
         agent: a,
-        peer: a === 'claude' ? 'codex' : 'claude',
+        peer: next(a, agents),
+        peers: others(a, agents),
         separateWorktrees: session.isolated,
         artifacts: channel.paused ? [] : artifacts.list().slice(0, 10),
         untracked: work
@@ -351,11 +353,13 @@ export async function collaborate(
         }
         case '/handoff': {
           if (!agents.includes(prefix as Agent) || action)
-            throw Error('Use /handoff claude or /handoff codex.')
+            throw Error('Use /handoff with one of ' + agents.join(', ') + '.')
           if (channel.paused) throw Error('Use /resume to enable peer messages before handing off.')
           if (agents.some((a) => room.status[a] !== 'idle'))
-            throw Error('Wait for both agents to be idle before handing off.')
-          const from = prefix === 'claude' ? 'codex' : 'claude'
+            throw Error('Wait for all agents to be idle before handing off.')
+          const from = agents.includes(room.focus as Agent) && room.focus !== prefix
+            ? room.focus as Agent
+            : next(prefix as Agent, agents)
           room.view = 'chat'
           room.send(
             'Hand off your current task to @' +

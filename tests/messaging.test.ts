@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { startMessaging, type PeerMessage, type ExtraTool } from '../src/messaging.js'
+import { destination, startMessaging, type PeerMessage, type ExtraTool } from '../src/messaging.js'
 import { agents, type Agent } from '../src/profile.js'
 
-async function fixture(t: TestContext, tools: ExtraTool[] = []) {
+async function fixture(t: TestContext, tools: ExtraTool[] = [], members: readonly Agent[] = agents) {
   const messages: PeerMessage[] = []
   let peer = false
   const server = await startMessaging({
@@ -17,13 +17,13 @@ async function fixture(t: TestContext, tools: ExtraTool[] = []) {
     approveWrite: async () => tools.length > 0,
     onMessage: (m) => messages.push(m),
     isPeerTurn: () => peer,
-  })
+  }, members)
   const clients = {} as Record<Agent, Client>
   t.after(async () => {
     await Promise.all(Object.values(clients).map((c) => c.close()))
     await server.stop()
   })
-  for (const a of agents) {
+  for (const a of members) {
     const { url, token } = server.connections[a]
     const client = (clients[a] = new Client({ name: 'test', version: '1' }))
     await client.connect(
@@ -40,6 +40,15 @@ async function fixture(t: TestContext, tools: ExtraTool[] = []) {
   }
   return { server, clients, messages, call, mark: () => (peer = true) }
 }
+test('multiple recipients require an explicit active peer', () => {
+  const members = ['claude', 'codex', 'antigravity'] as const
+  assert.equal(destination(members, 'codex', 'antigravity'), 'antigravity')
+  assert.throws(() => destination(members, 'claude'), /active peer/)
+  assert.throws(() => destination(members, 'claude', 'claude'), /active peer/)
+  assert.throws(() => destination(members, 'claude', 'unknown'), /active peer/)
+  assert.equal(destination(['codex', 'antigravity'], 'antigravity'), 'codex')
+})
+
 test('MCP token identity, peer metadata and denial', async (t) => {
   const { server, clients, messages, call, mark } = await fixture(t)
   const { claude, codex } = server.connections
@@ -69,6 +78,7 @@ test('MCP token identity, peer metadata and denial', async (t) => {
     taskId: 't-1',
   }
   await assert.rejects(call('claude', { ...request, from: 'codex' }))
+  await assert.rejects(call('claude', { ...request, to: 'claude' }), /active peer/)
   await assert.rejects(call('claude', { ...request, text: 'const secret = 1;' }))
   await assert.rejects(call('claude', { ...request, text: 'a\nb' }))
   await assert.rejects(call('claude', { ...request, paths: ['../index.ts'] }))
@@ -84,6 +94,20 @@ test('MCP token identity, peer metadata and denial', async (t) => {
   await call('codex', reply)
   await call('claude', { type: 'fyi', text: 'Build passed' })
   await assert.rejects(call('codex', { ...reply, replyTo: messages[2].id }), /fyi/)
+})
+test('three MCP connections keep inboxes and reply destinations separate', async (t) => {
+  const third = 'antigravity' as Agent
+  const { call, messages } = await fixture(t, [], ['claude', 'codex', third])
+  const request = { type: 'request', text: 'Check build' }
+  await assert.rejects(call('claude', request), /active peer/)
+  const { id } = JSON.parse(await call('claude', { ...request, to: third }))
+  assert.deepEqual(JSON.parse(await call('codex', {}, 'read_messages')), [])
+  assert.equal(JSON.parse(await call(third, {}, 'read_messages'))[0].id, id)
+  const reply = { type: 'reply', replyTo: id, text: 'Build passed' }
+  await assert.rejects(call(third, { ...reply, to: 'codex' }), /original sender/)
+  await call(third, { ...reply, to: 'claude' })
+  assert.equal(messages[1].from, third)
+  assert.equal(messages[1].to, 'claude')
 })
 test('only manual pause stops messaging, rolling limits drain automatically', async (t) => {
   const { server, messages, call } = await fixture(t)
