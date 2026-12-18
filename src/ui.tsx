@@ -112,6 +112,7 @@ export class Room {
   usage: Partial<Record<Agent, Usage>> = {}
   rows: Row[]
   active: Partial<Record<Agent, Row>> = {}
+  private leading: Partial<Pair> = {}
   codexDiff?: Row
   queue: Approval[] = []
   compactingAt: Partial<Record<Agent, number>> = {}
@@ -135,7 +136,7 @@ export class Room {
     public pair: Partial<Pair>,
     public login: Partial<Pair>,
   ) {
-    this.rows = session.history()
+    this.rows = session.history().filter((row) => !row.label.endsWith(' → @you') || row.text.trim())
     if (session.workspaceWarning) this.add('Warning', session.workspaceWarning)
     this.usage = session.usage || {}
   }
@@ -174,7 +175,10 @@ export class Room {
           data.startsWith('[Tussle Both]')
         )
           kind = 'shared prompt'
-        if (kind === 'response' && typeof data === 'string') this.shared.response(a, data)
+        if (kind === 'response' && typeof data === 'string') {
+          if (!data.trim()) return
+          this.shared.response(a, data)
+        }
         if (kind === 'response' && this.shared.isContributor(a)) kind = 'contributor response'
         this.collaboration?.observe?.(a, kind, data)
         const reminder = this.reminding.has(a)
@@ -188,9 +192,20 @@ export class Room {
       show: (kind, text) => {
         if (kind === 'delta' && this.shared.isContributor(a)) return
         if (kind === 'delta') {
-          this.active[a] ??= this.add('@' + a + ' → @you', '')
+          // A silent reminder can finish with an empty message. Wait for visible
+          // text before creating a row, preserving indentation across chunks.
+          if (!this.active[a]) {
+            const prefix = this.leading[a] ?? ''
+            if (!text.trim()) {
+              this.leading[a] = prefix + text
+              return
+            }
+            this.active[a] = this.add('@' + a + ' → @you', prefix)
+            delete this.leading[a]
+          }
           this.active[a].text += text
         } else {
+          delete this.leading[a]
           delete this.active[a]
           if (kind === 'status') {
             if (text === 'working') this.startedAt[a] ??= Date.now()
