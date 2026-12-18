@@ -2,7 +2,32 @@
   "name": "tussle",
   "version": "0.1.0",
   "description": "Run Claude Code and Codex together in one terminal with shared tasks, peer review and resumable sessions.",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "terminal",
+    "tui",
+    "pair-programming",
+    "code-review"
+  ],
+  "homepage": "https://github.com/matthiasbrooks-bp/tussle#readme",
+  "bugs": {
+    "url": "https://github.com/matthiasbrooks-bp/tussle/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matthiasbrooks-bp/tussle.git"
+  },
+  "license": "UNLICENSED",
   "type": "module",
+  "bin": {
+    "tussle": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs/guide.md"
+  ],
   "engines": {
     "node": ">=22.13"
   },
@@ -17,7 +42,8 @@
     "check:peers": "tsx checks/peers.ts",
     "check:handoff": "tsx checks/handoff.ts",
     "check:subagents": "tsx checks/subagents.ts",
-    "typecheck": "tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "prepublishOnly": "npm test && npm run build"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.352",
@@ -39,12 +65,5 @@
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
-  },
-  "bin": {
-    "tussle": "dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "docs"
-  ]
+  }
 }
