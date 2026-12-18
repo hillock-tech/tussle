@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Tussle">
-  <title>Tussle</title>
+  <title>Tussle · Claude Code, Codex and Antigravity CLI</title>
   <defs>
     <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
       <circle cx="16" cy="16" r="1.6" fill="#303d52"/>
@@ -12,7 +12,7 @@
   <circle cx="148" cy="154" r="9" fill="#ff996e"/>
   <circle cx="180" cy="154" r="9" fill="#b79aff"/>
   <circle cx="212" cy="154" r="9" fill="#51dcb6"/>
-  <g transform="translate(205 242) scale(2.32)">
+  <g transform="translate(237 218) scale(2.13)">
   <path fill="#ff996e" d="M12 18h27l16 16-23 23-11-11 12-12H12z"/>
   <path fill="#51dcb6" d="M47 18h37v16L54 64v16H37V60l26-26z"/>
   <g fill="#faf8f2" transform="translate(108 16)">
@@ -23,5 +23,11 @@
     <path d="M187 1h15v61h-15z"/>
     <path fill-rule="evenodd" d="M253 44h-32q1 8 10 8 5 0 7-4h15q-4 15-23 15-24 0-24-23 0-23 24-23 25 0 23 27zm-32-9h17q-1-7-8-7-8 0-9 7z"/>
   </g>
+  </g>
+  <g font-family="Menlo, monospace" font-size="32" font-weight="bold" text-anchor="middle">
+    <text x="332" y="456" fill="#ff996e">Claude Code</text>
+    <text x="591" y="456" fill="#51dcb6">Codex</text>
+    <text x="891" y="456" fill="#b79aff">Antigravity CLI</text>
+    <path d="M485 427v36M697 427v36" stroke="#52627c" stroke-width="2"/>
   </g>
 </svg>
