@@ -1,0 +1,321 @@
+#!/usr/bin/env node
+import { render } from 'ink'
+import { parseArgs } from 'node:util'
+import { createInterface } from 'node:readline/promises'
+import {
+  agents,
+  add,
+  config,
+  inspect,
+  profile,
+  redact,
+  select,
+  type Agent,
+  type Pair,
+  type Config,
+} from './profile.js'
+import { Claude } from './claude.js'
+import { Codex } from './codex.js'
+import { Store } from './store.js'
+import { collaborate } from './collaboration.js'
+import { Library, Picker, nativeChoices } from './sessions.js'
+import type { Adapter } from './agent.js'
+import { applyAppearance } from './settings.js'
+import { Room, Screen } from './ui.js'
+
+// Keep every interactive view, including the standalone picker, off the shell buffer.
+const terminalOptions = {
+  exitOnCtrlC: false,
+  incrementalRendering: true,
+  alternateScreen: process.env.TERM !== 'dumb' && !process.env.INK_SCREEN_READER,
+}
+
+async function main() {
+  process.umask(0o077)
+  const { values, positionals } = parseArgs({
+    options: {
+      new: { type: 'boolean' },
+      auto: { type: 'boolean' },
+      'no-auto': { type: 'boolean' },
+      continue: { type: 'boolean', short: 'c' },
+      resume: { type: 'boolean' },
+      claude: { type: 'string' },
+      codex: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    allowPositionals: true,
+  })
+  const c = config()
+  applyAppearance(c.appearance)
+  if (values.help) {
+    console.log(
+      'tussle [--new | -c | --resume] [--auto | --no-auto] [--claude NAME] [--codex NAME]\ntussle profiles [add]\nAuto starts on for both agents and peer turns. Use --no-auto for manual approvals.',
+    )
+    return
+  }
+  if (positionals[0] === 'profiles') {
+    if (positionals[1] === 'add') {
+      const rl = createInterface({ input: process.stdin, output: process.stdout })
+      try {
+        await add(c, rl)
+      } finally {
+        rl.close()
+      }
+    } else
+      for (const a of agents)
+        for (const name of Object.keys(c[a].profiles)) {
+          const p = profile(a, name, c),
+            info = inspect(a, p)
+          console.log(a, name, p.binary, info.version, info.login || 'No verified plan login')
+        }
+    return
+  }
+  if (positionals.length) throw Error('Unknown command. Run tussle --help.')
+  if (values.auto && values['no-auto']) throw Error('Choose either --auto or --no-auto.')
+  if (!process.stdin.isTTY) throw Error('Open tussle in an interactive terminal.')
+  const store = new Store()
+  if ([values.new, values.continue, values.resume].filter(Boolean).length > 1)
+    throw Error('Choose only one of --new, -c or --resume.')
+  try {
+    let choice: string | undefined = 'new'
+    if (values.continue) choice = store.latest()?.id || 'new'
+    const permissions = { auto: !values['no-auto'] }
+    if (values.resume) choice = 'picker'
+    while (choice) {
+      if (choice !== 'picker') {
+        choice = await run(store, c, values, choice, permissions)
+        continue
+      }
+      choice = undefined
+      const picker = render(
+        <Library
+          store={store}
+          pick={(id) => {
+            choice = id
+            picker.unmount()
+          }}
+          cancel={() => picker.unmount()}
+        />,
+        terminalOptions,
+      )
+      await picker.waitUntilExit()
+      picker.cleanup()
+    }
+  } finally {
+    store.db.close()
+  }
+}
+async function run(
+  store: Store,
+  c: Config,
+  flags: Partial<Pair>,
+  choice: string,
+  permissions: { auto: boolean },
+): Promise<string | undefined> {
+  const saved = store.list().find((r) => r.id === choice)
+  const prior = saved ? JSON.parse(saved.profiles) : undefined
+  const { pair, overrides } = select(c, store.profileRoots, { ...prior, ...flags })
+  if (prior && agents.some((a) => prior[a] !== pair[a])) choice = 'new'
+  if (overrides.length) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      if (
+        !/^y(es)?$/i.test(
+          await rl.question('Override repo settings for ' + overrides.join(', ') + '? [y/N] '),
+        )
+      )
+        return
+    } finally {
+      rl.close()
+    }
+  }
+  const login = {} as Pair
+  for (const a of agents) {
+    login[a] = inspect(a, profile(a, pair[a], c)).login
+    if (!login[a])
+      throw Error(a + ' (' + pair[a] + ') needs a verified plan login. API keys are not supported.')
+  }
+  const session = store.open(pair, c, choice)
+  const room = new Room(session, pair, login)
+  room.auto = permissions.auto
+  const create = (a: Agent) => {
+    const Bot = a === 'claude' ? Claude : Codex
+    return new Bot(profile(a, pair[a], c), session.paths[a], room.events(a))
+  }
+  for (const a of agents) room.bots[a] = create(a)
+  const channel = await collaborate(room, store.db)
+  let next: string | undefined,
+    leaving = false,
+    pending: Adapter | undefined
+  const quit = () => {
+    leaving = true
+    app.unmount()
+  }
+  const app = render(<Screen room={room} quit={quit} />, terminalOptions)
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  for (const sig of signals) process.once(sig, quit)
+  const back = () => {
+    if (!leaving) app.rerender(<Screen room={room} quit={quit} />)
+  }
+  const report = (e: unknown) => {
+    room.add('Error', String(e))
+    back()
+  }
+  const change = (id: string) => {
+    if (id === session.id) {
+      room.session.name = store.list().find((s) => s.id === id)!.name
+      back()
+      return
+    }
+    next = id
+    quit()
+  }
+  async function replace(a: Agent, id?: string) {
+    const old = room.bots[a]
+    const bot = (pending = create(a))
+    bot.mcp = channel.connections[a]
+    const events = bot.events
+    bot.events = {
+      save() {},
+      show: (...event) => {
+        if (room.bots[a] === bot) events.show(...event)
+      },
+      log() {},
+      approve: async () => false,
+    }
+    try {
+      if (id) await bot.resume(id)
+      else await bot.start()
+      if (leaving) return
+      session.replace(a, id)
+      await old.stop()
+      if (leaving) return
+      bot.events = events
+      room.bots[a] = bot
+      pending = undefined
+      room.workers[a].clear()
+      delete room.usage[a]
+      room.status[a] = 'idle'
+      room.add('Session · @' + a, id ? 'Linked ' + id : 'Fresh context')
+      back()
+    } catch (e) {
+      await bot.stop()
+      pending = undefined
+      report(e)
+    }
+  }
+  room.control = async (line) => {
+    const [cmd, which, wanted] = line.split(/\s+/)
+    if (cmd === '/rename') {
+      room.session.name = store.rename(session.id, line.slice(7))
+      room.add('Session', 'Renamed to ' + room.session.name)
+      return
+    }
+    const busy = () =>
+      agents.some((a) => room.running(a) > 0 || !['idle', 'offline'].includes(room.status[a])) ||
+      room.queue.length > 0
+    if (room.shell) throw Error('Wait for the local shell command or press Esc to stop it first.')
+    if (cmd === '/sessions') {
+      app.rerender(
+        <Library
+          store={store}
+          current={session.id}
+          onTrashCurrent={() => change('picker')}
+          pick={(id) => {
+            if (id !== session.id && busy())
+              return 'Agents are busy. Press Esc to return to chat and finish or interrupt them before switching.'
+            change(id)
+          }}
+          quit={quit}
+          cancel={() => change(session.id)}
+        />,
+      )
+      return
+    }
+    if (busy()) throw Error('Wait for the agents to finish or interrupt them first.')
+    if (cmd === '/new') return change('new')
+    const a = which as Agent
+    if (!agents.includes(a)) {
+      if (cmd === '/link' && !which) {
+        app.rerender(
+          <Picker
+            title="Link a native session"
+            choices={agents.map((id) => ({ id, title: id, detail: pair[id] }))}
+            onCancel={back}
+            quit={quit}
+            onPick={(id) => void room.control!('/link ' + id).catch(report)}
+          />,
+        )
+        return
+      }
+      throw Error('Use ' + cmd + ' claude or ' + cmd + ' codex.')
+    }
+    const reset = cmd === '/reset'
+    const options = reset
+      ? [
+          {
+            id: 'reset',
+            title: 'Start fresh with ' + a,
+            detail: 'Keep the other context, transcript, tasks and working directories.',
+          },
+        ]
+      : await nativeChoices(a, profile(a, pair[a], c), room.bots.codex as Codex, [
+          store.root,
+          session.paths[a],
+        ])
+    if (leaving) return
+    if (agents.some((x) => room.status[x] === 'working' || room.running(x) > 0) || room.queue.length)
+      throw Error('An agent started working. Try again when idle.')
+    const choices = options.filter((o) => !wanted || o.id === wanted)
+    app.rerender(
+      <Picker
+        key={a}
+        title={(reset ? 'Reset ' : 'Link ') + a + ' · ' + pair[a]}
+        choices={choices}
+        confirm
+        notice={
+          reset
+            ? 'The existing native conversation is retained.'
+            : 'Close the original client first. This continues the selected native conversation.'
+        }
+        onCancel={back}
+        quit={quit}
+        onPick={(id) => {
+          if (id === session.ids[a] && !reset) return back()
+          app.rerender(
+            <Picker key="opening" title="Opening session…" choices={[]} onPick={() => {}} onCancel={quit} />,
+          )
+          void replace(a, reset ? undefined : id)
+        }}
+      />,
+    )
+  }
+  try {
+    for (const a of agents) {
+      const id = session.ids[a],
+        bot = room.bots[a]
+      ;(id ? bot.resume(id) : bot.start()).catch((e) => {
+        room.events(a).show('error', String(e))
+        room.events(a).show('status', 'offline')
+        void bot.stop()
+      })
+    }
+    await app.waitUntilExit()
+  } finally {
+    leaving = true
+    for (const sig of signals) process.off(sig, quit)
+    app.cleanup()
+    room.collaboration?.cancel()
+    room.shared.pause()
+    channel.pause()
+    await Promise.all([...agents.map((a) => room.bots[a].stop()), pending?.stop(), room.shell?.stop()])
+    await channel.stop()
+  }
+  if (next === 'picker') store.trash(session.id)
+  permissions.auto = room.auto
+  return next
+}
+main().catch((e) => {
+  console.error(redact(e.message))
+  process.exitCode = 1
+})

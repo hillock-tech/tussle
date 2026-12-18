@@ -1,0 +1,163 @@
+# Tussle field guide
+
+[Back to the README](../README.md) · [Profiles](#profiles) · [Sessions](#sessions) · [Controls](#controls) · [Board](#board-and-subagents) · [Collaboration](#collaboration) · [Storage](#directory-sessions)
+
+## Profiles
+
+Without a config, both agents use the bare binaries on PATH and their standard directories. Interactive shell functions are bypassed. Use `tussle profiles add` to enter a command or import a simple interactive shell alias. Complex functions and shell expansions are unsupported. Keep credentials out of profiles, flags and prompts.
+
+Example `~/.config/tussle/config.json`
+
+```json
+{
+  "claude": {
+    "default": "regular",
+    "profiles": {
+      "regular": {"binary":"claude","args":[],"env":{}},
+      "work": {"binary":"claude","args":[],"env":{"CLAUDE_CONFIG_DIR":"~/.claude-work"}}
+    }
+  },
+  "codex": {
+    "default": "regular",
+    "profiles": {
+      "regular": {"binary":"codex","args":[],"env":{}},
+      "work": {"binary":"codex","args":[],"env":{"CODEX_HOME":"~/.codex-work"}}
+    }
+  },
+  "repos": {"~/code/example":{"claude":"work","codex":"work"}}
+}
+```
+
+For a new session, flags such as `tussle --claude work --codex regular` take precedence over repo settings and defaults. Overriding a repo setting requires confirmation. When resuming, Tussle uses the saved profiles. Explicitly changing a profile starts a fresh pair. If the saved profile definition has changed, restore it or start fresh. An agent with no prompts starts fresh.
+
+To adjust Claude’s context budget, set `"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "258400"` in that profile’s `env` and restart Tussle. Changing just this setting preserves session compatibility. Claude reserves some of that window and can compact earlier. Codex reports its own effective window independently.
+
+## Sessions
+
+Tussle keeps the pair in its own SQLite database and resumes each agent by native session ID. A Tussle conversation can appear in the Codex app or CLI session list when both use the same profile. To keep those lists separate, use a dedicated Tussle profile with its own `CODEX_HOME` and sign in through Codex there. Moving a pair to Trash in Tussle leaves native threads intact.
+
+- `tussle` or `tussle --new` starts fresh. `tussle -c` continues the most recent pair. `tussle --resume` opens the picker.
+- Auto starts on for new and resumed sessions. Use `tussle --no-auto` or `tussle -c --no-auto` for manual approvals. Your `/auto on` or `/auto off` choice stays in effect across session switches, links and resets until you quit.
+- `/sessions` lists the pairs saved in this folder, including the current pair. You can browse while agents work and switch when they finish. Use ↑↓, the wheel or a click to select a row. Enter opens it. Press / to search by name, last prompt, profile or ID. Enter applies the filter and Esc clears it. N creates a new pair, R renames and D moves the selected pair to Trash after confirmation. For the current pair, Y stops both agents before returning to the picker. Completed changes stay on disk. Tab or T switches between Sessions and Trash. Enter in Trash restores a pair. Trash keeps native sessions, worktrees, logs, shared artifacts and local history.
+- `/new` starts a new pair and `/rename Fix login` names the current pair. Switch while both agents are idle.
+- `/reset claude` or `/reset codex` replaces only that agent’s context. The local transcript and files stay in place.
+- `/link` lets you choose an agent and a native conversation in this folder or that agent’s worktree. Close the original client first. To pair two existing conversations, run `/link claude` then `/link codex`. Confirm each with Enter then Y. This continues the actual native conversations. Other Tussle pairs referencing the same IDs can see subsequent changes to that native history. Prior native messages are not copied into the Tussle transcript.
+
+## Controls
+
+Each busy agent shows a spinner and elapsed minutes and seconds in chat and on the board. The clock continues across view switches and follow-ups. An approval wait replaces the spinner with a yellow label. Elapsed time includes that wait. Background work has its own clock when the main turn is idle.
+
+Click **[Copy]** below a message to copy the whole message, including any part above the viewport. `/copy` copies the latest agent reply. Both keep the original Markdown and line breaks, redact known secret formats and omit the sender, timestamp, sidebar and terminal wrapping.
+
+Drag across visible chat text to highlight it. Releasing the mouse copies the selection using `pbcopy` on macOS or `wl-copy` or `xclip` on Linux. Markdown tables in replies use aligned columns and wrap long cells. In narrow windows they switch to labeled rows.
+
+The full-screen chat handles scrolling itself. The wheel also navigates session lists and approval pages. If your terminal intercepts scrolling or you want native mouse selection, run `TUSSLE_MOUSE=0 tussle` and use the keyboard to scroll.
+
+| Key or command | Action |
+| --- | --- |
+| Tab / Shift+Tab | Tab completes the highlighted suggestion or cycles Both, Claude and Codex when the menu is closed. Shift+Tab cycles backwards. 1 or 2 selects one with an empty draft. |
+| @claude, @codex, @both | Address a single prompt. Plain text uses the current recipient. |
+| @ and / | Suggest recipients, files or commands. Single-agent menus include Claude SDK commands or enabled Codex skills. Use ↑↓ to select and Tab, → or Enter to complete. |
+| !command | Run a local command directly in the launch directory. Output streams to chat. |
+| Esc | Stop the running local command first, otherwise interrupt the selected agent or both. |
+| Ctrl+Y / Ctrl+N | Allow or deny the first pending request. Page through long requests with ↓ before allowing. |
+| Ctrl+J / Alt+Enter | Insert a line break. Bracketed paste keeps multiple lines together until you press Enter. |
+| Backspace / Delete / Ctrl+W | Remove the previous character, next character or previous word. |
+| ← on empty input | Open the session picker in chat or Comms. With text, move the cursor. |
+| ↑ / ↓ in chat | Recall older or newer prompts from this session, including the original recipient. Down past the newest prompt restores the draft and cursor. |
+| Wheel / PgUp, PgDn | Scroll three lines or a page. New replies keep your place while you read. |
+| Home / End | Jump to the first or latest message with an empty draft. With a draft, move the cursor within it. |
+| Ctrl+T / Ctrl+G | Jump to the top or bottom with your draft intact. Ctrl+U clears the draft. |
+| Ctrl+F | Find literal text in the current view, including collapsed tool calls and diffs in chat. Enter or ↑ goes to an older match, ↓ to a newer one. Esc restores your place and draft. |
+| Ctrl+B / 4 / /board | Toggle the live board with Ctrl+B or an empty-draft 4. Use /chat to return. |
+| /agents | Open the board with native subagents first. |
+| /paths, /help, /quit | Show working directories, show help or exit. Ctrl+C clears a draft. With empty input, press Ctrl+C twice within two seconds to quit. |
+| /auto on, /auto off | Auto-accept tool permissions on user and peer turns, including commands, file edits and access to external services. Starts on. Questions still ask. Git commands are included. |
+| /model | Pick a model with ↑↓ and Enter. Esc closes the picker. Use `@claude /model` or `@codex /model` to target a specific agent. |
+| /diffs | Toggle diff previews and full changes. Approvals always show the complete proposal, paged when needed. |
+| /tools | Toggle between compact tool summaries and individual calls. Replies, peer messages, diffs, errors and approvals stay visible. |
+| /settings | Change agent names, colors and the compaction label. Use ↑↓ to move, Enter to edit a name, Ctrl+U to clear it and ←→ to change a color. Choose Save settings to apply or Esc to cancel. |
+| /capabilities [search] | Refresh both MCP inventories. Filter by server or tool name, for example `/capabilities jira`. |
+| /copy | Copy the latest agent reply to the clipboard. |
+| /context | See the last reported token counts and estimated remaining context. |
+| /resume, /bell | Enable or pause peer messages. Pairs start with messaging on. Only /bell turns it off for the current run. |
+| /comms, /chat | Filter to peer traffic and coordination or restore the full chat. Key 3 also selects Comms. |
+| /handoff claude | Ask Codex to send Claude a brief handoff and stop. Reverse with `/handoff codex`. Both agents must be idle with peer messaging enabled. |
+| /continue | Ask both agents to follow the last saved review decision, for example after quitting before delivery. |
+| /activity | List untracked activity groups and outstanding work. |
+| /track ACTIVITY TASK | Link an untracked group to a task held by that agent. Use unique ID prefixes from `/activity` and `/tasks`. Use `/track ACTIVITY dismiss` to remove the group from the board. |
+| /reconcile | Ask idle agents to check outstanding reviews, stale work, missing completion reports and untracked activity. This can use both plans. |
+| /tasks, /decisions | Show task owners, review status and decisions. |
+| /resolve approve, /resolve revise, /resolve INSTRUCTIONS | Resolve the current disagreement. You can still include the task ID before approve or revise. |
+
+Use `!git status`, `!/bin/pwd`, `!~/bin/check` or `!"/absolute path/my tool" --version`. Enter runs the command directly with your local account and environment, without agent approval. Each command gets a fresh noninteractive shell. Use `!cd subdir && npm test` to change directories for one command. Use `/paths` to locate each agent's worktree.
+
+One local command runs at a time. Commands and output stay in memory for this chat and are excluded from agent prompts, logs and resumed history. The display keeps roughly the latest 65,000 characters per command. Programs that require interactive terminal input need a separate terminal.
+
+Tussle saves appearance settings in `~/.config/tussle/config.json` for all sessions on this machine. Nicknames can have up to 10 letters, digits, underscores or hyphens and must start with a letter. For an agent named Nova, type `@Nova` or `@ nova` at the start of a message. Tab completes nicknames. The original handles still work. Approvals and logs keep the original agent identities.
+
+Model and effort choices come from the running agents. Use `/effort` to pick a level, or type `@codex /effort high` or `@claude /effort high`. A pending change applies on the next new turn. Claude shows “requested” until it reports effective effort, which may differ. Unknown means the agent has not reported a level. Tussle does not write these settings to global config. You can also enter `@claude /model sonnet` if that model is listed. The arrow in an agent card marks a pending selection for its next new turn, including a peer turn. A steering message stays on the active model. Changing models keeps the current session and does not edit profile defaults. Pending selections are cleared on exit.
+
+## Board and subagents
+
+After two rejected reviews a bright 🚨 decision panel stays above the input in chat and on the board. The buttons name the owner and reviewer. Accepting the owner’s work approves the review. The owner still needs to confirm completion. Requesting the reviewer’s changes returns it to the owner. **Give my own instructions** opens an editable revision note. Esc restores your previous draft. With one blocked task, you can type `/resolve Keep the parser and add tests` directly. Custom instructions are saved on the task. Resolving the last blocked task starts a fresh turn for both agents once they are idle. Accept sends them to the remaining work within your original goal. A revision sends the owner your instructions and the latest review. If a CLI is offline, reopen the pair and type `/continue`. Opening a saved pair alone never replays a decision. A manual `/bell` remains in effect until `/resume`.
+
+The board opens with the composer ready. Press **I** to refocus it after navigating cards. Tab changes recipients or completes a suggestion. Enter sends, Esc returns to cards with the draft intact, and Ctrl+B returns to chat. Use ← → to switch lanes, ↑ ↓ or the wheel to scroll, and Enter to inspect a card. PgUp, PgDn, Home and End move through overflow. Tab opens agent details, M opens messages and D opens decisions.
+
+The board has five lanes, Open, In progress, Review, Approved and Done. Scroll horizontally with the arrow keys on smaller screens. Only Done counts toward completion. Existing reviews remain Approved on upgrade. The owner can report completion once a reviewer or the user approves, the owner checks off every recorded criterion, and all prerequisite tasks are complete. Completion requires an outcome note. A task can be waiting for input, paused, or back with its owner for revisions.
+
+Press Enter on a card to inspect the evidence.
+
+- **Reported** shows agent checklists and linked artifacts. These can reference a document, research source, ticket, file, branch or other work product. Include short references without credentials or contents.
+- **Observed** counts tool starts and diff events associated with the selected task. A tool starting does not establish success.
+- **Verified** shows specific facts from providers. The built-in workspace provider checks the existence, size and modification time of linked relative files of kind `file` in the owner's workspace. It skips symlinks. Checks run on task updates and every 30 seconds while viewing the board. Remote resources remain reported unless a provider verifies them. The provider interface in `src/work.ts` is optional and requires no service account.
+
+Agents select tasks by claiming them or posting progress. The selection clears at idle. Other activity appears in groups under **U** after Esc. Use `/activity` to see group IDs. Tussle records the event count, latest tool name and time for each group, without duplicating tool arguments. Tracking begins with the updated version. Tussle does not infer tasks from prior chats or scan unrelated repositories.
+
+After 15 seconds with both agents idle, a new review, revision request, approval or repeated untracked activity in a session with tasks can trigger a reminder. Each agent gets at most one automatic reminder between user prompts. Interrupting, denying a request, a blocked review or `/bell` cancels outstanding reminders. Resuming a saved session alone never starts a reminder. The board flags 15 minutes without progress on claimed work. Use `/reconcile` to request a check manually. Waiting and paused work stays on hold. Reminders are model turns and use plan capacity.
+
+Try `@both Break down the search fix into tasks. Claude, own the UI. Codex, own the tests. Delegate independent investigation to native subagents and review each other’s work.`
+
+Claude and Codex choose when to delegate unless you explicitly request a subagent. This uses additional plan capacity. Tussle displays native activity for the current run, keeps child replies out of chat and lets the parent report back. The shared task list and decisions persist across restarts. Quitting stops the local agent processes.
+
+## Collaboration
+
+**Both** sends the prompt to each native session. The task owner speaks when you reference its ID at the start of a new round. Otherwise the speaker alternates. Follow-ups to active work keep the same speaker. The contributor’s prose stays out of the main transcript. Tussle asks it to share a brief FYI in Comms. The speaker can wait up to 20 seconds for that note. Either model may skip the exchange. Approval requests, errors, tools and diffs stay visible.
+
+
+Try `@both Find the login bug. Claude, claim the fix. Codex, review it. Exchange task IDs and commit references.` A handoff sends a summary, paths and references. Separate worktrees do not share uncommitted edits.
+
+Tussle checks connected MCP servers on startup and resume. Each agent can use the read-only `list_capabilities` tool to search both inventories. Results contain server and tool names, exclude Tussle itself and show up to 40 matching tools per server. Search by a more specific tool name to narrow large lists. Results are cached in memory for up to 30 seconds. `/capabilities` requests a fresh check. A pending or unavailable status means discovery is incomplete.
+
+When a lookup needs a missing tool, Tussle asks the agent to check its peer’s inventory and send a request. The peer uses its own login and can return a short answer or a reference to a shared source. Normal approvals apply. A listed tool can still lack access to a particular resource. The models decide whether to delegate. Peer replies wait until the requesting agent is idle. Use `/comms` to follow the exchange.
+
+### Shared artifacts
+
+For a joint review, Tussle instructs the agent with access to fetch the requested source and call `share_artifact` to select its original tool result. The peer receives a short ID reference and uses `read_artifact` to open individual parts. Models choose when to call the tools. Use `/artifacts` to verify the source, owner and number of distinct parts opened by each agent. Opening all parts does not guarantee a complete review. `/bell` pauses artifact access until `/resume`.
+
+Recent eligible external MCP results stay in memory for selection by the retrieving agent. The last 20 results per agent are eligible up to 16 MiB in total. Each result is limited to 8 MiB and 100 parts. Supported formats include text, structured data, inline PNG, JPEG, WebP, GIF and embedded PDF resources. Clients may limit image and PDF support. Linked attachments require separate authorized fetches. Tussle never follows embedded URLs or opens local paths for this feature.
+
+Shared copies live in this pair’s SQLite database and survive resume. Reading a part sends that content to the receiving model and uses its context. Normal tool logging still applies. Tussle excludes credential tools and rejects recognized secrets in text, but filters cannot identify every secret or inspect sensitive details in images and PDFs. Only use joint review for material both providers may process.
+
+The local MCP server binds to 127.0.0.1 with separate temporary tokens. Peers exchange short requests, replies, reviews and FYIs. FYIs trigger no turn. Each agent can send 10 messages per rolling minute. Up to 10 more wait for capacity and drain automatically. Further sends fail while that queue is full. There is no cumulative message cutoff, so keep an eye on plan usage. Incoming requests wait for idle. With Auto off, Tussle asks about peer tool permissions that reach its approval queue. With Auto on, either agent can initiate writes through the other without a prompt. The filters reject obvious code and secrets, but cannot distinguish all file excerpts from prose.
+
+Tasks have one owner and require independent review. Two rejected submissions interrupt work and require a decision. Queued work is cancelled. The conversation remains open, but messages during the dispute do not start new peer turns. Codex runs with native subagents enabled. Your Codex profile controls apps and code mode. Peer turns use the same Codex approval policy as direct turns. Custom rules, hooks and external MCP servers can allow actions without a Tussle prompt even with Auto off.
+
+Context meters estimate window usage from Claude’s context summary and Codex’s last token usage event. Claude can report usage at startup. `/context` lists its used categories when provided by the SDK, including instructions, tools and conversation. Codex waits for a usage event. A dash means no count has arrived. During compaction, the agent shows a spinner and elapsed time. The other agent can keep working. Claude refreshes its context summary after compaction. Codex updates the meter on its next token report. They do not show subscription quotas. Amber begins at 75% and red at 90%.
+
+## Directory sessions
+
+Tussle stores its database in `.tussle/tussle.db` and private append-only JSONL logs in `.tussle/logs/` under the directory where you launch it. Run `tussle -c` in the same directory to resume. Subdirectories have independent histories. The folder contains its own Git ignore rules. Older sessions under the Git common directory remain untouched and are not imported.
+
+- **Without Git or before the first commit**, both agents use the launch directory directly. They can overwrite each other's changes.
+- **With a committed Git repository**, each agent works on a separate branch under `.tussle/worktrees/<session>/<agent>/`, starting in the corresponding subdirectory. Worktrees start at committed HEAD and exclude uncommitted changes. Switching between shared and isolated modes starts a new session pair.
+
+Git commands follow ordinary shell permissions. Auto can approve pulls, merges and pushes, including on peer turns. Claude's existing permissions can allow tools without a prompt. Codex starts read-only with approvals on request.
+
+Redaction covers known secret formats only. Treat logs and the database as sensitive.
+
+JSON chart fences with labels and numeric datasets or name/value pairs render as terminal bars. Unsupported formats stay visible as text.
+
+## Checks
+
+`npm test` uses fake CLIs without consuming plan limits. `npm run check:claude`, `npm run check:codex`, `npm run check:live`, `npm run check:peers`, `npm run check:handoff` and `npm run check:subagents` use real work profiles and plan usage in temporary directories. The combined check approves only the expected test file diff.

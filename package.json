@@ -1,0 +1,49 @@
+{
+  "name": "tussle",
+  "version": "0.1.0",
+  "description": "Run Claude Code and Codex together in one terminal with shared tasks, peer review and resumable sessions.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "check:claude": "tsx checks/claude.ts",
+    "check:codex": "tsx checks/codex.ts",
+    "build": "tsc && chmod +x dist/cli.js",
+    "dev": "tsx src/cli.tsx",
+    "test": "tsx --test tests/*.test.ts",
+    "prepack": "npm run build",
+    "check:live": "tsx checks/live.ts",
+    "check:peers": "tsx checks/peers.ts",
+    "check:handoff": "tsx checks/handoff.ts",
+    "check:subagents": "tsx checks/subagents.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.352",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "diff": "^9.0.0",
+    "ink": "^8.0.0",
+    "marked": "^18.4.2",
+    "react": "^19.3.1",
+    "shell-quote": "^1.12.0",
+    "string-width": "^8.3.0",
+    "wrap-ansi": "^9.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/shell-quote": "^1.7.5",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  },
+  "bin": {
+    "tussle": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs"
+  ]
+}

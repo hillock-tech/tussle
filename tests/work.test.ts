@@ -1,0 +1,207 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Tasks } from '../src/tasks.js'
+import { Work, files, phase, insights } from '../src/work.js'
+import { Room } from '../src/ui.js'
+import { collaborate } from '../src/collaboration.js'
+import { agents, type Agent } from '../src/profile.js'
+import type { Adapter } from '../src/agent.js'
+import { createElement } from 'react'
+import { renderToString } from 'ink'
+import { stripVTControlCharacters } from 'node:util'
+import { Kanban } from '../src/kanban.js'
+
+function fixture(t: TestContext) {
+  const db = new DatabaseSync(':memory:')
+  db.exec(
+    'CREATE TABLE tasks(id TEXT PRIMARY KEY,session TEXT,owner TEXT,description TEXT,status TEXT); CREATE TABLE decisions(id TEXT PRIMARY KEY,session TEXT,text TEXT);',
+  )
+  const root = mkdtempSync(join(tmpdir(), 'tussle-work-'))
+  t.after(() => {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const tasks = new Tasks(db, 'test', () => {})
+  const paths = { claude: root, codex: root }
+  const room = new Room(
+    { id: 'test', paths, history: () => [], record() {} } as unknown as Room['session'],
+    paths,
+    paths,
+  )
+  const work = (room.work = new Work(db, 'test', [files(paths)]))
+  return { db, root, tasks, room, work }
+}
+
+test('a research dependency, document review and completion remain separate across resume', (t) => {
+  const { db, tasks, work } = fixture(t)
+  const research = tasks.create('codex', 'Compare survey sources', ['Cross-check dates'])
+  const doc = tasks.create(
+    'claude',
+    'Draft onboarding guide',
+    ['Write draft', 'Send to editors'],
+    [research.id],
+  )
+  assert.throws(
+    () => new Tasks(db, 'other', () => {}).create('claude', 'Write guide', [], [research.id]),
+    /dependency/,
+  )
+  tasks.claim('claude', doc.id)
+  const report = { artifact: { kind: 'document', ref: 'Google Docs · Draft 14' }, checked: [1] }
+  tasks.update('claude', doc.id, 'progress', 'Draft ready', report)
+  assert.throws(() => tasks.update('codex', doc.id, 'progress', 'Attempt', report), /owner/)
+  assert.throws(
+    () => tasks.update('claude', doc.id, 'progress', 'Bad criterion', { checked: [3] }),
+    /criterion/,
+  )
+  assert.throws(() => tasks.update('claude', doc.id, 'complete', 'Sent'), /approval/)
+  tasks.update('claude', doc.id, 'submit')
+  tasks.update('codex', doc.id, 'request_changes', 'Update the dates')
+  const revision = tasks.update('claude', doc.id, 'progress', 'Checking dates', report)
+  assert.equal(phase(revision, tasks.list(), work), 'Waiting')
+  tasks.update('claude', doc.id, 'submit')
+  tasks.update('codex', doc.id, 'approve')
+  assert.throws(() => tasks.update('claude', doc.id, 'complete', 'Sent'), /dependencies/)
+  tasks.claim('codex', research.id)
+  tasks.update('codex', research.id, 'progress', 'Checked', {
+    checked: [1],
+    artifact: { kind: 'source', ref: 'Quarterly report' },
+  })
+  tasks.update('codex', research.id, 'submit')
+  tasks.update('claude', research.id, 'approve')
+  tasks.update('codex', research.id, 'complete', 'Dates confirmed')
+  const resumed = new Tasks(db, 'test', () => {})
+  assert.equal(resumed.list()[1].status, 'approved')
+  assert.equal(resumed.list()[1].details!.artifacts.length, 1)
+  assert.throws(() => resumed.update('claude', doc.id, 'complete', 'Sent'), /criteria/)
+  assert.match(insights(resumed.list(), work)[0].reason, /Criteria/)
+  resumed.update('claude', doc.id, 'progress', 'Distributed', { checked: [1, 2] })
+  assert.equal(resumed.update('claude', doc.id, 'complete', 'Editor received the guide').status, 'complete')
+  assert.equal(insights(resumed.list(), work).length, 0)
+})
+
+test('only explicit links assign work, with persisted observations and independent providers', (t) => {
+  const { db, root, tasks, work, room } = fixture(t)
+  const { id } = tasks.create('claude', 'Plan a vacation', ['Compare routes'])
+  tasks.claim('claude', id)
+  assert(!work.observe('claude', 'tool', { name: 'mcp__tussle__list_tasks' }))
+  assert(!work.observe('codex', 'tool', { type: 'mcpToolCall', server: 'tussle' }))
+  const r = work.observe('claude', 'tool', { name: 'mcp__maps__lookup', input: { secret: 'never store' } })!
+  assert(!JSON.stringify(r).includes('never store'))
+  assert.throws(() => work.attach(r.id, tasks.list()[0], 'codex'))
+  work.attach(r.id, tasks.list()[0], 'claude')
+  work.focus('claude', id)
+  work.observe('claude', 'tool', { name: 'Write' })
+  work.idle('claude')
+  work.observe('claude', 'diff', 'private content')
+  const resumed = new Work(db, 'test')
+  assert.equal(resumed.untracked().length, 1)
+  assert.equal(resumed.summary(tasks.list()[0]).count, 2)
+  assert.equal(new Work(db, 'other').records.length, 0)
+  writeFileSync(join(root, 'trip.md'), 'draft')
+  symlinkSync(root, join(root, 'alias'))
+  for (const ref of ['trip.md', 'alias/trip.md', '../trip.md'])
+    tasks.update('claude', id, 'progress', 'Draft', { artifact: { kind: 'file', ref } })
+  tasks.update('claude', id, 'progress', 'Waiting on travel dates', {
+    state: 'waiting',
+    artifact: { kind: 'doc', ref: 'Map' },
+  })
+  room.tasks = tasks.list()
+  work.verify(room.tasks)
+  assert.equal(work.evidence.get(id)!.length, 1)
+  assert.match(work.evidence.get(id)![0].fact, /File present/)
+  const custom = new Work(db, 'test', [
+    { name: 'Mock docs', check: (k) => (k === 'doc' ? 'Shared with editor' : undefined) },
+  ])
+  custom.verify(room.tasks)
+  assert.equal(custom.evidence.get(id)![0].source, 'Mock docs')
+  assert.equal(tasks.list()[0].status, 'claimed')
+  const frame = () =>
+    stripVTControlCharacters(
+      renderToString(createElement(Kanban, { room, nav: room.nav, width: 130, rows: 34, exit: false }), {
+        columns: 130,
+      }),
+    )
+  room.nav.open(room)
+  room.nav.input(room, '\r', 34, 130)
+  assert.match(frame(), /REPORTED · Waiting[\s\S]*OBSERVED · 2 events[\s\S]*VERIFIED · Workspace/)
+  room.nav.input(room, 'u', 34, 130)
+  assert.match(frame(), /UNTRACKED ACTIVITY[\s\S]*Diff received/)
+  tasks.update('claude', id, 'progress', 'Paused', { state: 'paused' })
+  assert.equal(phase(tasks.list()[0], tasks.list(), work), 'Paused')
+  tasks.update('claude', id, 'progress', 'Working')
+  assert(insights(tasks.list(), work, Date.now() + 16 * 60000).some((i) => i.reason.includes('15m')))
+})
+
+test('idle review reminder is targeted, bounded and cancelled by pause and interrupt', async (t) => {
+  const { db, room } = fixture(t)
+  const prompts: string[] = []
+  for (const a of agents) {
+    room.status[a] = 'idle'
+    room.bots[a] = {
+      discardPeers: () => 0,
+      send: async (text: string) => {
+        prompts.push(a + ' ' + text)
+      },
+    } as unknown as Adapter
+  }
+  const server = await collaborate(room, db)
+  try {
+    const call = async (a: Agent, name: string, args: object) => {
+      const { url, token } = server.connections[a]
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      })
+      const { result } = (await res.json()) as any
+      assert(!result.isError, result.content[0].text)
+      return JSON.parse(result.content[0].text)
+    }
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const submit = async () => {
+      const { id } = await call('claude', 'create_task', {
+        description: 'Private draft topic',
+        criteria: ['Received feedback'],
+      })
+      await call('claude', 'claim_task', { id })
+      room.events('claude').log('tool', { name: 'mcp__docs__update' })
+      assert.equal(room.work!.summary(room.tasks.at(-1)!).count, 1)
+      await call('claude', 'update_task', { id, action: 'submit' })
+      return id
+    }
+    const id = await submit()
+    t.mock.timers.tick(15000)
+    assert.equal(prompts.length, 1)
+    assert.match(prompts[0], /^codex .*Review pending/)
+    assert(prompts[0].includes(id))
+    assert(!prompts[0].includes('Private draft topic'))
+    await submit()
+    t.mock.timers.tick(30000)
+    assert.equal(prompts.length, 1)
+    room.collaboration!.resetReminders!()
+    await submit()
+    room.collaboration!.command('/bell')
+    t.mock.timers.tick(15000)
+    room.collaboration!.command('/resume')
+    await submit()
+    room.collaboration!.cancel()
+    t.mock.timers.tick(15000)
+    assert.equal(prompts.length, 1)
+  } finally {
+    t.mock.timers.reset()
+    await server.stop()
+  }
+})
